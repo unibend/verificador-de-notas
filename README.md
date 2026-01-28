@@ -1,71 +1,60 @@
-# 🚀 Verificador de Notas UNETI
+#  Verificador de Notas UNETI
 
 ¡Mantente al tanto de tus calificaciones de la UNETI con notificaciones automáticas!
 
-## 📝 Descripción
+##  Descripción
 
-Este proyecto es una herramienta útil para los estudiantes de la UNETI que desean monitorear sus calificaciones. El programa se conecta a tu cuenta de la universidad y verifica si hay cambios en tus notas.
+Este proyecto es una herramienta útil para los estudiantes de la UNETI que desean monitorear sus calificaciones. El programa funciona de manera muy sencilla: **se conecta al servidor de la universidad, extrae tus calificaciones más recientes y las guarda de forma segura en tu computadora**. De esta manera, puede comparar los datos y notificarte inmediatamente cuando haya algún cambio en tus notas.
 
-## ✨ Características principales
+##  Características principales
 
-- **Monitoreo Automático**: Verifica tu cuenta cada 30 minutos (configurable).
-- **Notificaciones Instantáneas**: Recibe notificaciones en tu escritorio cuando una calificación cambie o se publique una nueva.
-- **Almacenamiento Seguro**: Las credenciales se almacenan de forma segura usando el gestor de credenciales de Windows.
-- **Ejecución Silenciosa**: El programa se minimiza a la barra del sistema. No te molestará hasta que no cambien tus calificaciones.
-- **Historial Detallado**: Mantiene un registro de todos los cambios de tus calificaciones.
+- **Monitoreo Automático**: Revisa tu cuenta periódicamente sin que tengas que entrar a la página.
+- **Notificaciones Instantáneas**: Recibe alertas en tu escritorio (Windows o Linux) cuando una nota cambie o se publique una nueva.
+- **Almacenamiento Seguro**: Tus credenciales se guardan protegidas usando el sistema de seguridad nativo de tu sistema operativo (Keyring).
+- **Ejecución Silenciosa**: El programa funciona discretamente en segundo plano, minimizado en la barra de tareas.
+- **Historial Offline**: Tus notas se guardan localmente en una base de datos, por lo que puedes consultarlas incluso sin internet.
 
-## ⚙️ Instalación y Configuración
+##  Instalación y Configuración
 
-### 📅 Descarga:
+###  Descarga:
 
-1. Ve a la página de [Releases](https://github.com/unibend/verificador-de-notas/releases) y descarga el archivo `.exe` de la última versión.
-2. Ejecuta el archivo exe para usar el programa.
+1. Ve a la página de [Releases](https://github.com/unibend/verificador-de-notas/releases) y descarga el ejecutable para tu sistema operativo (Windows o Linux).
+2. Ejecuta el archivo descargado para iniciar el programa.
 
-⚡ Si quieres que el programa se ejecute automáticamente cada vez que enciendas tu PC sin tener que abrirlo, puedes agregarlo al menú de inicio. Para esto abre el diálogo de ejecutar (Windows + R) y escribe `shell:startup`, luego copia el archivo exe que descargaste a esa carpeta.
+ **Inicio Automático**: Si deseas que el programa se inicie con tu computadora, puedes crear un acceso directo a la aplicación y colocarlo en tu carpeta de inicio (En Windows: `shell:startup`).
 
-### 🔧 Configuración:
+###  Configuración:
 
-Haz click en el botón de Configuración e ingresa tus credenciales, luego establece cada cuanto quieres que el programa revise tus calificaciones.
+Al abrir la aplicación por primera vez, haz clic en el botón de **Configuración**. Ingresa tus credenciales de la UNETI y establece con qué frecuencia deseas que el programa revise tus calificaciones.
 
-## 🛡️ Seguridad:
+##  Seguridad y Privacidad
 
-- **Almacenamiento Seguro**: Tu token de API se almacena de forma segura en el gestor de credenciales de Windows (keyring)
-- **Cifrado Automático**: Windows cifra automáticamente las credenciales almacenadas
+Nos tomamos tu privacidad muy en serio:
 
+- **Cifrado de Credenciales**: No guardamos tu contraseña en archivos de texto. Utilizamos el gestor de credenciales seguro de tu sistema operativo (Windows Credential Manager en Windows, o Keyring en Linux).
+- **Conexión Directa**: La aplicación se conecta directamente a los servidores de la UNETI; no hay intermediarios ni servidores de terceros.
+- **Respeto al Servidor**: El sistema está diseñado para realizar consultas de forma responsable, evitando sobrecargar los servicios de la universidad.
 
+##  Uso Diario
 
-## 🕐 Uso Diario
+###  Verificación Manual:
 
-### 🚀 Ejecución Manual:
+Aunque el programa revisa automáticamente, siempre puedes forzar una revisión haciendo clic en el botón **"Verificar Notas"**. Espera a que termine el proceso y verás los resultados actualizados en la pantalla.
 
-Haz click en el botón "Verificar Notas". Espera que el proceso termine y haz click en aceptar.
+### Notificaciones:
 
+Recibirás avisos cuando:
+-  Se publique una nueva calificación.
+-  Un profesor actualice una nota existente.
+-  Se detecte una nueva materia en tu perfil.
 
-### 🗑️ Desinstalación:
+##  Soporte
 
-Para eliminar tus credenciales, haz click en "Configuración" y luego "Cerrar Sesión". 
-Para que el programa deje de verificar tus notas automáticamente, haz click en "Configuración" y luego "Detener Automatización"
-Para borrar todos los archivos relacionados al programa, haz click en "Configuración" y luego "Desinstalar".
+Si tienes algún problema o sugerencia:
 
+- **Issues en GitHub**: Utiliza la sección de [Issues](https://github.com/unibend/verificador-de-notas/issues).
 
-
-## 📱 Notificaciones
-
-Recibirás notificaciones automáticas cuando:
-
-- 🆕 Se publique una nueva calificación
-- 🔄 Se actualice una calificación existente
-- 📚 Se agregue una nueva materia
-- 📊 Se modifique el promedio de una materia
-
-## 🤝 Soporte
-
-Si encuentras problemas:
-
-- **Issues en GitHub**: Utiliza la sección de [Issues](https://github.com/unibend/verificador-de-notas/issues)
-- **Contacto directo**: [cyclic-pogo-shack@duck.com](mailto\:cyclic-pogo-shack@duck.com)
 
 ---
 
-**Nota**: Este proyecto está en constante desarrollo. Las nuevas versiones pueden incluir funcionalidades adicionales y mejoras de seguridad.
-
+**Nota**: Esta herramienta es un proyecto independiente desarrollado para estudiantes y no está afiliada oficialmente con la UNETI. Úsalo bajo tu propia responsabilidad.

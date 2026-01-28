@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Data
+*.csv
+*.db
+logs/
+scripts/
+test_*.py
+test_data_injector.py
+simulate_changes.py
+test_1_grade_change.py
+test_2_new_course.py
+test_3_outage.py
+test_run.py
+
+# Build
+build/
+dist/
+*.spec
+build.py
+build_pyinstaller.py
+build_dist.py
+
+# IDEs
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Agent Instructions
+instructions_for_antigravity.txt
+
+# Reports and Documentation
+security_stability_report.md
+github_setup_instructions.md
+
+# Testing
+tests/
+.pytest_cache/
