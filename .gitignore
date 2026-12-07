@@ -7,42 +7,54 @@ env/
 venv/
 ENV/
 
-# Data
+# Local Data & Scratch Files
 *.csv
 *.db
 logs/
 scripts/
-test_*.py
-test_data_injector.py
-simulate_changes.py
-test_1_grade_change.py
-test_2_new_course.py
-test_3_outage.py
-test_run.py
+/test_*.py
+/test_data_injector.py
+/simulate_changes.py
+/test_1_grade_change.py
+/test_2_new_course.py
+/test_3_outage.py
+/test_run.py
 
-# Build
+# Build & Releases
 build/
 dist/
 *.spec
+*.AppImage
 build.py
 build_pyinstaller.py
 
-
-# IDEs
+# IDEs & OS
 .vscode/
 .idea/
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Agent Instructions
+# Agent & Docs Scratch
 instructions_for_antigravity.txt
-
-# Reports and Documentation
+v4_rewrite_reference.md
 security_stability_report.md
 github_setup_instructions.md
 
-# Testing
-tests/
+# Testing Caches (keep tests/ tracked for CI)
 .pytest_cache/
+
+# AI Studio Framework Files
+.aistudio/
+.env
+.env.local
+.env.example
+eslint.config.js
+index.html
+metadata.json
+node_modules/
+package.json
+package-lock.json
+public/
+src/
+tsconfig.json
+vite.config.ts

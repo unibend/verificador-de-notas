@@ -1,86 +1,82 @@
-# main.py - Verificador de Notas UNETI v3.0
-# Cross-platform grade monitoring application for UNETI students
+"""Main GUI entry point for Verificador de Notas UNETI v4."""
 
+from __future__ import annotations
+
+import argparse
 import sys
-import os
-from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
-from PySide6.QtGui import QIcon
-from app.main_window import MainWindow
-from app.grade_checker import MoodleGradeChecker
-from app.tray_icon import SystemTrayIcon
-from app.logger import setup_logging, logger
+from pathlib import Path
 
-# Application version
-VERSION = "4.0.0"
+from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-# Initialize logging system
-try:
-    logger = setup_logging()
-    logger.info("Starting Verificador de Notas UNETI v4.0")
-except Exception as e:
-    print(f"Warning: Could not initialize logging system: {e}")
-    # Continue without enhanced logging
+from app import __version__
+from app.core.desktop_integration import DESKTOP_ID, ensure_linux_desktop_entry
+from app.core.paths import get_app_data_dir
+from app.ui.main_window import MainWindow
+from app.ui.single_instance import SingleInstanceGuard
+from app.ui.sync_coordinator import SyncCoordinator
+from app.ui.tray_icon import SystemTrayIcon
 
-def main():
-    """Main application entry point"""
-    try:
-        # Check if QApplication already exists
-        app = QApplication.instance()
-        if app is None:
-            # Create new QApplication if none exists
-            app = QApplication(sys.argv)
-        else:
-            # Use existing QApplication and update its attributes
-            print("Using existing QApplication instance")
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=f"Verificador de Notas UNETI v{__version__}")
+    parser.add_argument("--mock", action="store_true", help="Iniciar usando el simulador Mock API")
+    parser.add_argument("--dev", action="store_true", help="Activar Modo Desarrollador")
+    parser.add_argument(
+        "--allow-multi",
+        action="store_true",
+        help="Permitir abrir una instancia adicional usando elección de líder por último uso",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    ensure_linux_desktop_entry(root)
+
+    QGuiApplication.setDesktopFileName(DESKTOP_ID)
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName("Verificador de Notas UNETI")
+    app.setApplicationDisplayName("Verificador de Notas UNETI")
+    app.setDesktopFileName(DESKTOP_ID)
+    app.setApplicationVersion(__version__)
+
+    for icon_name in ("icon.png", "icon.ico"):
+        icon_path = root / icon_name
+        if icon_path.exists():
+            app.setWindowIcon(QIcon(str(icon_path)))
+            break
+
+    guard = SingleInstanceGuard(get_app_data_dir())
+    if not args.allow_multi:
+        if guard.try_notify_running():
+            print("Verificador de Notas UNETI ya está en ejecución. Cierra la instancia anterior para abrir otra.")
+            return 0
+        guard.start_server()
+
+    coordinator = SyncCoordinator(force_mock=args.mock, force_dev=args.dev)
+    window = MainWindow(coordinator)
+    guard.activate_requested.connect(window.show_duplicate_instance_alert)
+
+    tray = None
+    if QSystemTrayIcon.isSystemTrayAvailable():
         app.setQuitOnLastWindowClosed(False)
-        app.setApplicationName("Verificador de Notas UNETI")
-        app.setApplicationVersion(VERSION)
+        tray = SystemTrayIcon(coordinator, window)
+        window.set_tray_icon(tray)
+        tray.show()
+    else:
+        app.setQuitOnLastWindowClosed(True)
 
-        # Set application icon
-        icon_path = os.path.join(os.path.dirname(__file__), 'icon.ico')
-        if os.path.exists(icon_path):
-            app.setWindowIcon(QIcon(icon_path))
-
-        # Check if system tray is available
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            QMessageBox.critical(None, "Verificador de Notas v4.0",
-                               "No se detectó la bandeja del sistema.\n"
-                               "Esta aplicación requiere la bandeja del sistema para funcionar.\n\n"
-                               "En Linux, asegúrese de que su entorno de escritorio soporte la bandeja del sistema.")
-            return 1
-
-        # Create application components
-        try:
-            checker = MoodleGradeChecker()
-            window = MainWindow(checker)
-            tray = SystemTrayIcon(checker, window)
-            
-            # Set up component references
-            window.set_tray_icon(tray)
-            
-            # Show UI
-            tray.show()
-            window.show()
-            
-            return app.exec()
-            
-        except Exception as e:
-            QMessageBox.critical(None, "Error de Inicialización", 
-                               f"Error al inicializar la aplicación:\n{str(e)}\n\n"
-                               "Por favor, verifique que todas las dependencias estén instaladas correctamente.")
-            return 1
-            
-    except Exception as e:
-        print(f"Error crítico en main(): {e}")
-        return 1
+    window.show()
+    exit_code = app.exec()
+    guard.close()
+    coordinator.shutdown()
+    if tray is not None:
+        tray.hide()
+    return exit_code
 
 
-if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except Exception as e:
-        # This is a fallback to catch any unexpected top-level errors.
-        print(f"An unexpected error occurred: {e}")
-        # Optionally, write this to a log file.
-        sys.exit(1)
+if __name__ == "__main__":
+    sys.exit(main())

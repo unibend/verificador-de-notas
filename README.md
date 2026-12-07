@@ -1,59 +1,66 @@
-#  Verificador de Notas UNETI
+# Verificador de Notas UNETI (v4.1.0)
 
-¡Mantente al tanto de tus calificaciones de la UNETI con notificaciones automáticas!
+¡Mantente al tanto de tus calificaciones, próximas entregas y canales de comunicación de la UNETI con notificaciones automáticas!
 
-##  Descripción
+## Descripción
 
-Este proyecto es una herramienta útil para los estudiantes de la UNETI que desean monitorear sus calificaciones. El programa funciona de manera muy sencilla: **se conecta al servidor de la universidad, extrae tus calificaciones más recientes y las guarda de forma segura en tu computadora**. De esta manera, puede comparar los datos y notificarte inmediatamente cuando haya algún cambio en tus notas.
+**Verificador de Notas UNETI** es una aplicación de escritorio (Windows y Linux) conectada directamente a la API oficial de Moodle del Campus Virtual UNETI. Sincroniza tus cursos, calificaciones, entregas pendientes y enlaces de grupos de forma local y segura en SQLite, comparando cambios automáticamente para alertarte al instante.
 
-##  Características principales
+## Características principales
 
-- **Monitoreo Automático**: Revisa tu cuenta periódicamente sin que tengas que entrar a la página.
-- **Notificaciones Instantáneas**: Recibe alertas en tu escritorio (Windows o Linux) cuando una nota cambie o se publique una nueva.
-- **Almacenamiento Seguro**: Tus credenciales se guardan protegidas usando el sistema de seguridad nativo de tu sistema operativo (Keyring).
-- **Ejecución Silenciosa**: El programa funciona discretamente en segundo plano, minimizado en la barra de tareas.
-- **Historial Offline**: Tus notas se guardan localmente en una base de datos, por lo que puedes consultarlas incluso sin internet.
+- **Panel de Inicio (Dashboard)**: Vista por **Tarjetas** o **Lista** ordenable con resumen por materia, calificación acumulada, conteo de actividades pendientes/completadas y acceso directo al grupo/canal configurado en cada curso (Telegram, WhatsApp, Discord, Meet, Zoom, etc.).
+- **Entregas y Eventos**: Monitorea tareas, cuestionarios, glosarios, foros, talleres, lecciones y eventos del calendario ordenados por urgencia, con columnas redimensionables, reordenables y ordenables. Opción en **Configuración → Sincronización** para ocultar tareas ya entregadas sin silenciar sus avisos de cambios.
+- **Calificaciones e Historial de Actividad**: Desglose por materia con búsqueda rápida, exportación CSV y cambio de tema claro/oscuro en **Configuración → Avanzado**, persistencia automática del tamaño/posición de ventana, divisores y ancho/orden de columnas, y registro persistente de cambios.
+- **Instancia Única y Líder Activo**: Evita instancias duplicadas enfocando y alertando la ventana abierta; si se inicia otra con `--allow-multi`, la última utilizada asume el liderazgo para consultas API y escritura.
+- **Alertas Sonoras y de Escritorio**: Notificaciones nativas en Linux y Windows acompañadas de notificaciones internas (toast) y un sintetizador de timbre integrado con melodías predefinidas o importación personalizada (`.wav`, `.ogg`, `.mp3`, `.flac`, `.mid`/`.midi`, `.json`).
+- **Almacenamiento Seguro**: Las credenciales y el token de Moodle se resguardan mediante el gestor seguro del sistema operativo (`keyring`) y el registro redacta automáticamente tokens y contraseñas.
+- **Modo Desarrollador y Simulador Mock**: Base de datos aislada y cliente Mock integrado para probar cambios y respuestas JSON sin afectar tu cuenta real.
 
-##  Instalación y Configuración
+## Instalación y Ejecución
 
-###  Descarga:
+### Opción 1: Ejecutables precompilados (Releases)
 
-1. Ve a la página de [Releases](https://github.com/unibend/verificador-de-notas/releases) y descarga el ejecutable para tu sistema operativo (Windows o Linux).
-2. Ejecuta el archivo descargado para iniciar el programa.
+1. Ve a la página de [Releases](https://github.com/unibend/verificador-de-notas/releases) o a los artefactos de GitHub Actions.
+2. Descarga el paquete para tu sistema operativo:
+   - **Windows**: `VerificadorNotas.exe`
+   - **Linux**: binario standalone `VerificadorNotas` o paquete portable `VerificadorNotas-x86_64.AppImage` (`chmod +x` antes de ejecutar).
 
- **Inicio Automático**: Si deseas que el programa se inicie con tu computadora, puedes crear un acceso directo a la aplicación y colocarlo en tu carpeta de inicio (En Windows: `shell:startup`).
+### Opción 2: Ejecutar desde el código fuente (con entorno virtual automático)
 
-###  Configuración:
+Requiere **Python 3.10+** instalado en el sistema:
 
-Al abrir la aplicación por primera vez, haz clic en el botón de **Configuración**. Ingresa tus credenciales de la UNETI y establece con qué frecuencia deseas que el programa revise tus calificaciones.
+- **Linux / macOS**:
+  ```bash
+  chmod +x run.sh
+  ./run.sh
+  ```
+- **Windows**:
+  Haz doble clic en `run.bat` o ejecuta desde CMD/PowerShell:
+  ```bat
+  run.bat
+  ```
 
-##  Seguridad y Privacidad
+Ambos scripts crean automáticamente la carpeta `venv` si no existe, la activan, instalan las dependencias de `requirements.txt`, ejecutan las auto-pruebas unitarias e inician la aplicación.
 
-Nos tomamos tu privacidad muy en serio:
+También puedes pasar parámetros opcionales (`--mock`, `--dev`, `--allow-multi`, `--test-only`, `--skip-tests`), por ejemplo:
+```bash
+./run.sh --mock --dev
+```
 
-- **Cifrado de Credenciales**: No guardamos tu contraseña en archivos de texto. Utilizamos el gestor de credenciales seguro de tu sistema operativo (Windows Credential Manager en Windows, o Keyring en Linux).
-- **Conexión Directa**: La aplicación se conecta directamente a los servidores de la UNETI; no hay intermediarios ni servidores de terceros.
-- **Respeto al Servidor**: El sistema está diseñado para realizar consultas de forma responsable, evitando sobrecargar los servicios de la universidad.
+## Uso Diario
 
-##  Uso Diario
+1. Al abrir la aplicación por primera vez, inicia sesión en **Configuración → Cuenta** (o presiona **Probar con Datos Mock**).
+2. Usa **Verificar Ahora** en la barra superior para sincronizar manualmente en paralelo, o activa el monitoreo periódico en **Configuración → Sincronización**.
+3. Al cerrar la ventana principal, la aplicación permanece activa en la bandeja del sistema para seguir vigilando tus notas y entregas.
 
-###  Verificación Manual:
+## Seguridad y Privacidad
 
-Aunque el programa revisa automáticamente, siempre puedes forzar una revisión haciendo clic en el botón **"Verificar Notas"**. Espera a que termine el proceso y verás los resultados actualizados en la pantalla.
+- **Credenciales protegidas**: Tus contraseñas nunca se almacenan en texto plano; el token de Moodle se guarda en Windows Credential Manager o Linux Secret Service (`keyring`).
+- **Conexión directa**: La aplicación se comunica únicamente con `https://www.uneti.edu.ve/campus` sin servidores intermedios.
 
-### Notificaciones:
+## Soporte
 
-Recibirás avisos cuando:
--  Se publique una nueva calificación.
--  Un profesor actualice una nota existente.
--  Se detecte una nueva materia en tu perfil.
-
-##  Soporte
-
-Si tienes algún problema o sugerencia:
-
-- **Issues en GitHub**: Utiliza la sección de [Issues](https://github.com/unibend/verificador-de-notas/issues).
-
+Si encuentras algún problema o tienes sugerencias, abre un ticket en la sección de [Issues](https://github.com/unibend/verificador-de-notas/issues).
 
 ---
 

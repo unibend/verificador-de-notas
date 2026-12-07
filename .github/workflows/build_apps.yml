@@ -16,15 +16,23 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
+      - name: Run Self-Tests
+        run: python run.py --test-only
       - name: Build Windows EXE
         run: |
-          pyinstaller --noconfirm --onefile --windowed --icon=icon.ico --name=VerificadorNotas --add-data="icon.ico;." --add-data="app;app" main.py
+          pyinstaller --noconfirm --onefile --windowed --icon=icon.ico --name=VerificadorNotas --add-data="icon.ico;." --add-data="icon.png;." --add-data="app;app" main.py
+      - name: Verify Windows Artifact
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/VerificadorNotas.exe")) {
+            throw "Missing dist/VerificadorNotas.exe"
+          }
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -38,29 +46,55 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-cursor0 fuse
+          sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libdbus-1-3 wget
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
+      - name: Run Self-Tests
+        run: python3 run.py --test-only
       - name: Install AppImageTool
         run: |
-          wget https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool-x86_64.AppImage
-          sudo mv appimagetool-x86_64.AppImage /usr/local/bin/appimagetool
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
+          chmod +x appimagetool
+          sudo mv appimagetool /usr/local/bin/appimagetool
       - name: Build Linux Binary
         run: |
-          pyinstaller --noconfirm --onefile --windowed --icon=icon.ico --name=VerificadorNotas --add-data="icon.ico:." --add-data="app:app" main.py
-      - name: Build AppImage and DEB
+          pyinstaller --noconfirm --onefile --windowed --icon=icon.png --name=VerificadorNotas --add-data="icon.ico:." --add-data="icon.png:." --add-data="app:app" main.py
+      - name: Package AppImage
         run: |
-          python build_dist.py
+          rm -rf build/AppDir
+          mkdir -p build/AppDir/usr/bin
+          cp dist/VerificadorNotas build/AppDir/usr/bin/VerificadorNotas
+          cp icon.png build/AppDir/VerificadorNotas.png
+          cp icon.png build/AppDir/.DirIcon
+          ln -sf usr/bin/VerificadorNotas build/AppDir/AppRun
+          printf '%s\n' \
+            '[Desktop Entry]' \
+            'Version=1.0' \
+            'Type=Application' \
+            'Name=Verificador de Notas UNETI' \
+            'Comment=Monitor de calificaciones, entregas y grupos UNETI' \
+            'Exec=VerificadorNotas' \
+            'Icon=VerificadorNotas' \
+            'Categories=Education;Utility;' \
+            'Terminal=false' \
+            'StartupNotify=true' \
+            'X-GNOME-UsesNotifications=true' \
+            'StartupWMClass=VerificadorNotas' \
+            > build/AppDir/VerificadorNotas.desktop
+          ARCH=x86_64 appimagetool --appimage-extract-and-run --no-appstream build/AppDir dist/VerificadorNotas-x86_64.AppImage
+      - name: Verify Linux Artifacts
+        run: |
+          test -x dist/VerificadorNotas
+          test -x dist/VerificadorNotas-x86_64.AppImage
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: VerificadorNotas-Linux
           path: |
-            dist/*.deb
+            dist/VerificadorNotas
             dist/*.AppImage
