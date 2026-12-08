@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://unibend.github.io/verificador-de-notas/sitemap.xml

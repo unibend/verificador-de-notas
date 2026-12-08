@@ -49,7 +49,7 @@ github_setup_instructions.md
 .env.local
 .env.example
 eslint.config.js
-index.html
+/index.html
 metadata.json
 node_modules/
 package.json

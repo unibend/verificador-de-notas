@@ -20,8 +20,8 @@
 
 ### Opción 1: Ejecutables precompilados (Releases)
 
-1. Ve a la página de [Releases](https://github.com/unibend/verificador-de-notas/releases) o a los artefactos de GitHub Actions.
-2. Descarga el paquete para tu sistema operativo:
+1. Descarga directamente desde la [página oficial de descargas](https://unibend.github.io/verificador-de-notas/) o desde la sección de [Releases](https://github.com/unibend/verificador-de-notas/releases) en GitHub.
+2. Elige el paquete para tu sistema operativo:
    - **Windows**: `VerificadorNotas.exe`
    - **Linux**: binario standalone `VerificadorNotas` o paquete portable `VerificadorNotas-x86_64.AppImage` (`chmod +x` antes de ejecutar).
 

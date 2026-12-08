@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Verificador de Notas UNETI – Notas y Entregas Campus</title>
+  <meta
+    name="description"
+    content="Descarga Verificador de Notas UNETI para Windows y Linux. Recibe alertas de calificaciones, entregas de Moodle y enlaces de grupo sin revisar el campus."
+  />
+  <meta name="robots" content="index, follow" />
+  <meta name="author" content="Benjamin Dumont" />
+  <link rel="canonical" href="https://unibend.github.io/verificador-de-notas/" />
+  <link rel="icon" type="image/png" href="icon.png" />
+
+  <!-- OpenGraph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="es_VE" />
+  <meta property="og:site_name" content="Verificador de Notas UNETI" />
+  <meta property="og:title" content="Verificador de Notas UNETI – Notas y Entregas Campus" />
+  <meta
+    property="og:description"
+    content="Descarga Verificador de Notas UNETI para Windows (.exe) y Linux (.AppImage). Monitorea notas, glosarios, foros, tareas y enlaces de grupo."
+  />
+  <meta property="og:url" content="https://unibend.github.io/verificador-de-notas/" />
+  <meta property="og:image" content="https://unibend.github.io/verificador-de-notas/icon.png" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Verificador de Notas UNETI – Notas y Entregas Campus" />
+  <meta
+    name="twitter:description"
+    content="Monitor de escritorio gratuito para estudiantes de la UNETI en Windows y Linux. Código abierto en GitHub."
+  />
+  <meta name="twitter:image" content="https://unibend.github.io/verificador-de-notas/icon.png" />
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Verificador de Notas UNETI",
+      "alternateName": "VerificadorNotas",
+      "softwareVersion": "4.1.0",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Windows, Linux",
+      "url": "https://unibend.github.io/verificador-de-notas/",
+      "downloadUrl": "https://github.com/unibend/verificador-de-notas/releases/latest",
+      "installUrl": "https://github.com/unibend/verificador-de-notas/releases/latest",
+      "codeRepository": "https://github.com/unibend/verificador-de-notas",
+      "sameAs": [
+        "https://github.com/unibend/verificador-de-notas",
+        "https://github.com/unibend/verificador-de-notas/releases"
+      ],
+      "description": "Aplicación de escritorio para monitorear calificaciones, entregas pendientes y canales de comunicación de Moodle en el Campus Virtual UNETI.",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <style>
+    :root {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-alt: #161f33;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f3f6fc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --radius: 12px;
+      --container: 1120px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      letter-spacing: 0.01em;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    code,
+    pre,
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--container);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Top Bar Contract: 3 zones separated by gap */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(9, 13, 22, 0.92);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 32px;
+      height: 64px;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .nav-links a {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+      text-decoration: underline;
+      text-underline-offset: 6px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+        border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .btn-primary {
+      background-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background-color: var(--surface);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover {
+      background-color: var(--surface-alt);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 56px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 48px;
+      align-items: center;
+    }
+
+    .meta-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(2.25rem, 4.1vw, 3.5rem);
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+
+    .hero-copy {
+      margin: 0 0 28px;
+      color: var(--muted);
+      font-size: 1.05rem;
+      max-width: 56ch;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .hero-note {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    /* Stylized App Window Showcase */
+    .window-frame {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .window-titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .window-title-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .window-title-left img {
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      object-fit: cover;
+    }
+
+    .window-body {
+      padding: 18px;
+      display: grid;
+      gap: 14px;
+    }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .kpi-box {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(9, 13, 22, 0.55);
+    }
+
+    .kpi-label {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      display: block;
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .preview-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .preview-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(9, 13, 22, 0.45);
+    }
+
+    .preview-course {
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .preview-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin: 2px 0 0;
+    }
+
+    .preview-grade {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--success);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Sections */
+    section {
+      padding: 64px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-head {
+      margin-bottom: 32px;
+    }
+
+    .section-kicker {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--accent);
+      margin: 0 0 8px;
+    }
+
+    h2 {
+      margin: 0 0 10px;
+      font-size: clamp(1.65rem, 2.8vw, 2.25rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+    }
+
+    .section-desc {
+      margin: 0;
+      color: var(--muted);
+      max-width: 65ch;
+    }
+
+    /* Downloads & OS Selector */
+    .os-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 24px;
+    }
+
+    .os-tab {
+      min-height: 40px;
+      padding: 8px 16px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+        color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .os-tab[aria-selected="true"] {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .os-tab:hover:not([aria-selected="true"]) {
+      color: var(--text);
+    }
+
+    .download-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+    }
+
+    .download-panel.active {
+      display: grid;
+      grid-template-columns: 1fr 1.1fr;
+      gap: 32px;
+      align-items: start;
+    }
+
+    .download-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 20px 0 14px;
+    }
+
+    .steps-list {
+      margin: 0;
+      padding-left: 20px;
+      display: grid;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    .steps-list strong {
+      color: var(--text);
+    }
+
+    .code-block {
+      margin-top: 14px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .copy-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      background: var(--surface-alt);
+    }
+
+    .code-block pre {
+      margin: 0;
+      padding: 12px 14px;
+      font-size: 0.83rem;
+      overflow-x: auto;
+      color: #e2e8f0;
+    }
+
+    /* Asymmetric Bento Features */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .bento-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+
+    .bento-wide {
+      grid-column: span 2;
+    }
+
+    .bento-num {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bento-card h3 {
+      margin: 0 0 8px;
+      font-size: 1.15rem;
+      font-weight: 700;
+    }
+
+    .bento-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    /* Repo & Transparency */
+    .repo-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .repo-box h2 {
+      font-size: 1.5rem;
+      margin-bottom: 8px;
+    }
+
+    footer {
+      padding: 32px 0 44px;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--text);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    @media (max-width: 920px) {
+      .hero-grid,
+      .download-panel.active {
+        grid-template-columns: 1fr;
+      }
+      .bento-grid {
+        grid-template-columns: 1fr;
+      }
+      .bento-wide {
+        grid-column: span 1;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .nav-links {
+        display: none;
+      }
+      .topbar {
+        gap: 16px;
+      }
+      .hero {
+        padding: 40px 0;
+      }
+      .kpi-strip {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body id="top">
+  <header>
+    <div class="container topbar">
+      <a href="#top" class="brand">Verificador UNETI</a>
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="#descargas">Descargas</a>
+        <a href="#funciones">Funciones</a>
+        <a href="#instalacion">Instalación</a>
+        <a href="https://github.com/unibend/verificador-de-notas" rel="noopener">GitHub</a>
+      </nav>
+      <a href="#descargas" class="btn btn-primary">Descargar</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="meta-line">
+            <span>UNETI Campus Virtual</span>
+            <span aria-hidden="true">·</span>
+            <span>Windows y Linux</span>
+            <span aria-hidden="true">·</span>
+            <span id="release-version-label" class="mono">v4.1.0</span>
+          </div>
+          <h1>Tus notas y entregas de la UNETI, sin recargar el campus</h1>
+          <p class="hero-copy">
+            Aplicación de escritorio nativa conectada directamente a Moodle UNETI. Revisa tus
+            calificaciones, entregas pendientes y enlaces de grupos desde un panel limpio con alertas
+            instantáneas.
+          </p>
+          <div class="hero-actions">
+            <a id="hero-primary-cta" href="#descargas" class="btn btn-primary">
+              Descargar aplicación
+            </a>
+            <a
+              href="https://github.com/unibend/verificador-de-notas"
+              class="btn btn-secondary"
+              rel="noopener"
+            >
+              Código fuente en GitHub
+            </a>
+          </div>
+          <p class="hero-note">
+            Gratis y de código abierto · Sin servidores intermedios · Tus credenciales quedan en tu equipo.
+          </p>
+        </div>
+
+        <figure class="window-frame" aria-label="Vista previa de Verificador de Notas UNETI">
+          <div class="window-titlebar">
+            <span class="window-title-left">
+              <img src="icon.png" alt="Ícono de Verificador de Notas UNETI" width="20" height="20" />
+              Verificador de Notas UNETI
+            </span>
+            <span class="mono">Inicio · Modo Tarjetas</span>
+          </div>
+          <div class="window-body">
+            <div class="kpi-strip">
+              <div class="kpi-box">
+                <span class="kpi-label">Cursos activos</span>
+                <span class="kpi-value mono">4</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">Promedio</span>
+                <span class="kpi-value mono">18.4 / 20</span>
+              </div>
+              <div class="kpi-box">
+                <span class="kpi-label">Pendientes</span>
+                <span class="kpi-value mono">3 entregas</span>
+              </div>
+            </div>
+            <div class="preview-list">
+              <div class="preview-row">
+                <div>
+                  <p class="preview-course">Algoritmos y Programación II</p>
+                  <p class="preview-sub">1 entrega próxima · Grupo Telegram enlazado</p>
+                </div>
+                <span class="preview-grade">19.0 / 20</span>
+              </div>
+              <div class="preview-row">
+                <div>
+                  <p class="preview-course">Bases de Datos Relacionales</p>
+                  <p class="preview-sub">Glosario y taller monitoreados · WhatsApp</p>
+                </div>
+                <span class="preview-grade">17.8 / 20</span>
+              </div>
+              <div class="preview-row">
+                <div>
+                  <p class="preview-course">Ingeniería de Software</p>
+                  <p class="preview-sub">Al día · Notificación sonora activa</p>
+                </div>
+                <span class="preview-grade">18.5 / 20</span>
+              </div>
+            </div>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section id="descargas">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Descarga directa</p>
+          <h2>Elige tu sistema operativo</h2>
+          <p class="section-desc">
+            Los ejecutables portables se compilan automáticamente en GitHub Actions. No necesitas
+            instalar Python para usar la versión de escritorio.
+          </p>
+        </div>
+
+        <div class="os-tabs" role="tablist" aria-label="Plataformas disponibles">
+          <button
+            class="os-tab"
+            role="tab"
+            id="tab-windows"
+            aria-controls="panel-windows"
+            aria-selected="true"
+            type="button"
+          >
+            Windows (.exe)
+          </button>
+          <button
+            class="os-tab"
+            role="tab"
+            id="tab-linux"
+            aria-controls="panel-linux"
+            aria-selected="false"
+            type="button"
+          >
+            Linux (.AppImage / Binario)
+          </button>
+          <button
+            class="os-tab"
+            role="tab"
+            id="tab-source"
+            aria-controls="panel-source"
+            aria-selected="false"
+            type="button"
+          >
+            Código fuente (Python)
+          </button>
+        </div>
+
+        <div id="panel-windows" class="download-panel active" role="tabpanel" aria-labelledby="tab-windows">
+          <div>
+            <h3>Instalación rápida en Windows 10 / 11</h3>
+            <p class="section-desc">
+              Archivo ejecutable único (<span class="mono">VerificadorNotas.exe</span>). Guárdalo en
+              cualquier carpeta y ábrelo directamente.
+            </p>
+            <div class="download-actions">
+              <a
+                id="win-exe-link"
+                href="https://github.com/unibend/verificador-de-notas/releases/latest/download/VerificadorNotas.exe"
+                class="btn btn-primary"
+                rel="noopener"
+              >
+                Descargar VerificadorNotas.exe
+              </a>
+              <a
+                href="https://github.com/unibend/verificador-de-notas/releases"
+                class="btn btn-secondary"
+                rel="noopener"
+              >
+                Ver todas las versiones
+              </a>
+            </div>
+            <p id="win-meta" class="hero-note mono">Windows x64 · Ejecutable portable</p>
+          </div>
+          <ol id="instalacion" class="steps-list">
+            <li>
+              Haz clic en <strong>Descargar VerificadorNotas.exe</strong> para obtener la última versión estable desde GitHub Releases.
+            </li>
+            <li>
+              Haz doble clic sobre el archivo descargado. Si aparece Windows SmartScreen por ser software independiente, selecciona <strong>Más información</strong> y luego <strong>Ejecutar de todas formas</strong>.
+            </li>
+            <li>
+              Ingresa con tu usuario del Campus Virtual UNETI en <strong>Configuración → Cuenta</strong> o prueba primero con el <strong>Modo Mock</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div id="panel-linux" class="download-panel" role="tabpanel" aria-labelledby="tab-linux">
+          <div>
+            <h3>Ejecución portable en Linux (x86_64)</h3>
+            <p class="section-desc">
+              Elige el paquete <span class="mono">.AppImage</span> universal o el binario directo para
+              Ubuntu, Fedora, Arch y derivadas.
+            </p>
+            <div class="download-actions">
+              <a
+                id="linux-appimage-link"
+                href="https://github.com/unibend/verificador-de-notas/releases/latest/download/VerificadorNotas-x86_64.AppImage"
+                class="btn btn-primary"
+                rel="noopener"
+              >
+                Descargar .AppImage
+              </a>
+              <a
+                id="linux-bin-link"
+                href="https://github.com/unibend/verificador-de-notas/releases/latest/download/VerificadorNotas"
+                class="btn btn-secondary"
+                rel="noopener"
+              >
+                Descargar binario
+              </a>
+            </div>
+            <p id="linux-meta" class="hero-note mono">Linux x86_64 · Crea lanzador en el menú automáticamente</p>
+          </div>
+          <div>
+            <ol class="steps-list">
+              <li>Descarga <strong>VerificadorNotas-x86_64.AppImage</strong> en tu carpeta de Descargas.</li>
+              <li>Dale permisos de ejecución desde propiedades o con la terminal y ejecútalo:</li>
+            </ol>
+            <div class="code-block">
+              <div class="code-head">
+                <span>Terminal Linux</span>
+                <button class="copy-btn" type="button" data-copy="chmod +x VerificadorNotas-x86_64.AppImage && ./VerificadorNotas-x86_64.AppImage">
+                  Copiar
+                </button>
+              </div>
+              <pre><code>chmod +x VerificadorNotas-x86_64.AppImage &amp;&amp; ./VerificadorNotas-x86_64.AppImage</code></pre>
+            </div>
+            <p class="hero-note" style="margin-top: 10px;">
+              Nota en Ubuntu 22.04+: si el AppImage pide FUSE, ejecuta con <span class="mono">--appimage-extract-and-run</span> o descarga el binario directo.
+            </p>
+          </div>
+        </div>
+
+        <div id="panel-source" class="download-panel" role="tabpanel" aria-labelledby="tab-source">
+          <div>
+            <h3>Ejecutar desde Python (Linux / Windows)</h3>
+            <p class="section-desc">
+              Requiere <strong>Python 3.10+</strong>. Los scripts incluidos crean el entorno virtual
+              <span class="mono">venv</span>, instalan dependencias y ejecutan las pruebas automáticamente.
+            </p>
+            <div class="download-actions">
+              <a
+                href="https://github.com/unibend/verificador-de-notas/archive/refs/heads/main.zip"
+                class="btn btn-primary"
+                rel="noopener"
+              >
+                Descargar ZIP del repositorio
+              </a>
+              <a
+                href="https://github.com/unibend/verificador-de-notas"
+                class="btn btn-secondary"
+                rel="noopener"
+              >
+                Abrir en GitHub
+              </a>
+            </div>
+          </div>
+          <div>
+            <div class="code-block">
+              <div class="code-head">
+                <span>Linux / macOS (Bash)</span>
+                <button
+                  class="copy-btn"
+                  type="button"
+                  data-copy="git clone https://github.com/unibend/verificador-de-notas.git && cd verificador-de-notas && chmod +x run.sh && ./run.sh"
+                >
+                  Copiar
+                </button>
+              </div>
+              <pre><code>git clone https://github.com/unibend/verificador-de-notas.git
+cd verificador-de-notas
+chmod +x run.sh &amp;&amp; ./run.sh</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head">
+                <span>Windows (CMD / PowerShell)</span>
+                <button class="copy-btn" type="button" data-copy="run.bat">Copiar</button>
+              </div>
+              <pre><code>run.bat</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="funciones">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Qué incluye</p>
+          <h2>Diseñado para el flujo real de Moodle UNETI</h2>
+          <p class="section-desc">
+            Pensado para ahorrar tiempo cada semestre sin depender del navegador ni servicios externos.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide">
+            <span class="bento-num">01.</span>
+            <h3>Panel de Inicio con notas, entregas y enlaces de grupo</h3>
+            <p>
+              Alterna entre tarjetas o tabla ordenable para consultar cada materia de un vistazo:
+              promedio acumulado, cantidad de actividades pendientes o completadas y botón directo al
+              grupo de Telegram, WhatsApp, Discord, Meet o Zoom configurado por tu profesor.
+            </p>
+          </article>
+
+          <article class="bento-card">
+            <span class="bento-num">02.</span>
+            <h3>Glosarios, foros, talleres y más</h3>
+            <p>
+              Monitorea tareas, cuestionarios, glosarios, foros, talleres, lecciones y calendario
+              con fecha límite, ordenados por urgencia.
+            </p>
+          </article>
+
+          <article class="bento-card">
+            <span class="bento-num">03.</span>
+            <h3>Timbre y alertas al instante</h3>
+            <p>
+              Notificaciones nativas y avisos internos cuando cambia una nota, vence una fecha o se
+              actualiza un enlace, con melodías integradas o importación <span class="mono">.wav / .mid / .json</span>.
+            </p>
+          </article>
+
+          <article class="bento-card bento-wide">
+            <span class="bento-num">04.</span>
+            <h3>Privacidad local, instancia única y diseño persistente</h3>
+            <p>
+              El token de Moodle se resguarda en el llavero seguro del sistema operativo, los datos se
+              almacenan localmente en SQLite, la aplicación recuerda el tamaño de ventana y columnas, y
+              evita procesos duplicados consumiendo ancho de banda innecesario.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="repositorio">
+      <div class="container">
+        <div class="repo-box">
+          <div>
+            <h2>Código abierto y verificable en GitHub</h2>
+            <p class="section-desc">
+              Puedes auditar todo el código fuente, compilar tus propios ejecutables, reportar fallos
+              o consultar las notas de cada versión en el repositorio oficial.
+            </p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+            <a
+              href="https://github.com/unibend/verificador-de-notas"
+              class="btn btn-primary"
+              rel="noopener"
+            >
+              github.com/unibend/verificador-de-notas
+            </a>
+            <a
+              href="https://github.com/unibend/verificador-de-notas/releases/latest"
+              class="btn btn-secondary"
+              rel="noopener"
+            >
+              Último Release
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>
+        Verificador de Notas UNETI · Proyecto independiente para estudiantes · No afiliado oficialmente a la UNETI.
+      </span>
+      <div class="footer-links">
+        <a href="https://github.com/unibend/verificador-de-notas" rel="noopener">Repositorio</a>
+        <a href="https://github.com/unibend/verificador-de-notas/releases" rel="noopener">Releases</a>
+        <a href="https://github.com/unibend/verificador-de-notas/issues" rel="noopener">Reportar problema</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const tabs = Array.from(document.querySelectorAll(".os-tab"));
+      const panels = Array.from(document.querySelectorAll(".download-panel"));
+
+      function selectPlatform(key) {
+        tabs.forEach((tab) => {
+          const active = tab.id === "tab-" + key;
+          tab.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        panels.forEach((panel) => {
+          panel.classList.toggle("active", panel.id === "panel-" + key);
+        });
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          selectPlatform(tab.id.replace("tab-", ""));
+        });
+      });
+
+      const ua = (navigator.userAgent || "").toLowerCase();
+      const isLinux = ua.includes("linux") && !ua.includes("android");
+      const heroCta = document.getElementById("hero-primary-cta");
+      if (isLinux) {
+        selectPlatform("linux");
+        heroCta.textContent = "Descargar para Linux";
+      } else if (ua.includes("win")) {
+        selectPlatform("windows");
+        heroCta.textContent = "Descargar para Windows";
+      }
+
+      document.querySelectorAll(".copy-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const text = btn.getAttribute("data-copy") || "";
+          try {
+            await navigator.clipboard.writeText(text);
+            const orig = btn.textContent;
+            btn.textContent = "Copiado";
+            setTimeout(() => {
+              btn.textContent = orig;
+            }, 1400);
+          } catch (_err) {
+            btn.textContent = "Selecciona y copia";
+          }
+        });
+      });
+
+      fetch("https://api.github.com/repos/unibend/verificador-de-notas/releases/latest")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data || !data.tag_name) return;
+          const verEl = document.getElementById("release-version-label");
+          if (verEl) verEl.textContent = data.tag_name;
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+          const findAsset = (suffix) =>
+            assets.find((a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(suffix));
+
+          const win = findAsset(".exe");
+          if (win && win.browser_download_url) {
+            document.getElementById("win-exe-link").href = win.browser_download_url;
+            const mb = (win.size / (1024 * 1024)).toFixed(1);
+            document.getElementById("win-meta").textContent = `${data.tag_name} · Windows x64 · ${mb} MB`;
+          }
+          const appImg = findAsset(".appimage");
+          if (appImg && appImg.browser_download_url) {
+            document.getElementById("linux-appimage-link").href = appImg.browser_download_url;
+            const mb = (appImg.size / (1024 * 1024)).toFixed(1);
+            document.getElementById("linux-meta").textContent = `${data.tag_name} · AppImage x86_64 · ${mb} MB`;
+          }
+          const linuxBin = assets.find((a) => a.name === "VerificadorNotas");
+          if (linuxBin && linuxBin.browser_download_url) {
+            document.getElementById("linux-bin-link").href = linuxBin.browser_download_url;
+          }
+        })
+        .catch(() => {});
+    })();
+  </script>
+</body>
+</html>
