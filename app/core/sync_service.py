@@ -6,9 +6,10 @@ import html as _html
 import json
 import re
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .diff_engine import diff_snapshots
 from .logger import get_logger
@@ -49,6 +50,22 @@ def _strip_html(raw: str) -> str:
         return ""
     cleaned = re.sub(r"<[^>]+>", " ", _html.unescape(raw))
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _unescape_text(raw: Any, fallback: str = "") -> str:
+    text = _html.unescape(str(raw or "")).strip()
+    return text if text else fallback
+
+
+def _extract_cmid_from_url(url: str) -> int:
+    if not url or "/mod/" not in url:
+        return 0
+    try:
+        parsed = urllib.parse.urlparse(url)
+        raw_id = urllib.parse.parse_qs(parsed.query).get("id", [""])[0]
+        return int(raw_id) if raw_id.isdigit() else 0
+    except (ValueError, TypeError):
+        return 0
 
 
 def _infer_platform(url: str, title: str = "") -> str:
@@ -209,7 +226,7 @@ class SyncService:
         items: List[GradeItem] = []
         for user_grade in payload.get("usergrades", []):
             for raw in user_grade.get("gradeitems", []):
-                name = str(raw.get("itemname") or "").strip()
+                name = _unescape_text(raw.get("itemname"))
                 if not name or name.lower() in {"none", "null"}:
                     continue
                 graded_ts = raw.get("gradedategraded")
@@ -260,15 +277,41 @@ class SyncService:
         sub_map = submission_map or {}
         comp_map = completion_map or {}
         events_by_uid: Dict[str, UpcomingEvent] = {}
+        cmid_to_uid: Dict[int, str] = {}
+        mod_cmid_to_uid: Dict[Tuple[str, int], str] = {}
+        cmid_meta: Dict[int, Dict[str, Any]] = {}
+
+        def _register_cmid(
+            modname: str,
+            cmid: int,
+            uid: str,
+            meta: Optional[Dict[str, Any]] = None,
+        ) -> None:
+            if cmid <= 0 or not uid:
+                return
+            cmid_to_uid.setdefault(cmid, uid)
+            if modname:
+                mod_cmid_to_uid.setdefault((modname, cmid), uid)
+            if meta:
+                existing_meta = cmid_meta.get(cmid)
+                if existing_meta is None:
+                    cmid_meta[cmid] = dict(meta)
+                else:
+                    for key, val in meta.items():
+                        if val and not existing_meta.get(key):
+                            existing_meta[key] = val
 
         # 1. Assignments
         for course_entry in assign_payload.get("courses", []):
             cid = int(course_entry.get("id") or 0)
-            cname = str(course_entry.get("fullname") or course_lookup.get(cid, f"Curso {cid}"))
+            cname = _unescape_text(
+                course_entry.get("fullname") or course_lookup.get(cid), f"Curso {cid}"
+            )
             for a in course_entry.get("assignments", []):
                 aid = int(a.get("id") or 0)
                 cmid = int(a.get("cmid") or 0)
                 uid = f"assign:{aid}"
+                title = _unescape_text(a.get("name"), "Tarea sin título")
                 due_at = int(a.get("duedate") or 0) or None
                 cutoff_at = int(a.get("cutoffdate") or 0) or None
                 allow_from = int(a.get("allowsubmissionsfromdate") or 0) or None
@@ -278,11 +321,27 @@ class SyncService:
                     if cmid
                     else ""
                 )
+                desc = _strip_html(str(a.get("intro") or ""))
+                lastmod = int(a.get("timemodified") or 0)
+                _register_cmid(
+                    "assign",
+                    cmid,
+                    uid,
+                    {
+                        "course_id": cid,
+                        "course_name": cname,
+                        "title": title,
+                        "url": url,
+                        "description": desc,
+                        "allow_from_at": allow_from,
+                        "last_modified": lastmod,
+                    },
+                )
                 events_by_uid[uid] = UpcomingEvent(
                     event_uid=uid,
                     course_id=cid,
                     course_name=cname,
-                    title=str(a.get("name") or "Tarea sin título"),
+                    title=title,
                     event_type="assign",
                     due_at=due_at,
                     cutoff_at=cutoff_at,
@@ -290,16 +349,17 @@ class SyncService:
                     status=classify_event_bucket(due_at, sub_status, now=ref_now),
                     submission_status=sub_status,
                     url=url,
-                    description=_strip_html(str(a.get("intro") or "")),
-                    last_modified=int(a.get("timemodified") or 0),
+                    description=desc,
+                    last_modified=lastmod,
                 )
 
         # 2. Quizzes
         for q in quiz_payload.get("quizzes", []):
             qid = int(q.get("id") or 0)
             cid = int(q.get("course") or 0)
-            cname = course_lookup.get(cid, f"Curso {cid}")
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
             uid = f"quiz:{qid}"
+            title = _unescape_text(q.get("name"), "Cuestionario")
             due_at = int(q.get("timeclose") or 0) or None
             open_at = int(q.get("timeopen") or 0) or None
             cmid = int(q.get("coursemodule") or 0)
@@ -309,19 +369,35 @@ class SyncService:
                 if cmid
                 else ""
             )
+            desc = _strip_html(str(q.get("intro") or ""))
+            lastmod = int(q.get("timemodified") or 0)
+            _register_cmid(
+                "quiz",
+                cmid,
+                uid,
+                {
+                    "course_id": cid,
+                    "course_name": cname,
+                    "title": title,
+                    "url": url,
+                    "description": desc,
+                    "allow_from_at": open_at,
+                    "last_modified": lastmod,
+                },
+            )
             events_by_uid[uid] = UpcomingEvent(
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(q.get("name") or "Cuestionario"),
+                title=title,
                 event_type="quiz",
                 due_at=due_at,
                 allow_from_at=open_at,
                 status=classify_event_bucket(due_at, sub_status, now=ref_now),
                 submission_status=sub_status,
                 url=url,
-                description=_strip_html(str(q.get("intro") or "")),
-                last_modified=int(q.get("timemodified") or 0),
+                description=desc,
+                last_modified=lastmod,
             )
 
         # 3. Glossaries (mod_glossary_get_glossaries_by_courses)
@@ -329,28 +405,44 @@ class SyncService:
             gid = int(g.get("id") or 0)
             cid = int(g.get("course") or 0)
             cmid = int(g.get("coursemodule") or 0)
+            uid = f"glossary:{gid}"
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
+            title = _unescape_text(g.get("name"), "Glosario")
+            url = f"https://www.uneti.edu.ve/campus/mod/glossary/view.php?id={cmid}" if cmid else ""
+            desc = _strip_html(str(g.get("intro") or ""))
+            allow_from = int(g.get("assesstimestart") or 0) or None
+            lastmod = int(g.get("timemodified") or 0)
+            _register_cmid(
+                "glossary",
+                cmid,
+                uid,
+                {
+                    "course_id": cid,
+                    "course_name": cname,
+                    "title": title,
+                    "url": url,
+                    "description": desc,
+                    "allow_from_at": allow_from,
+                    "last_modified": lastmod,
+                },
+            )
             due_at = int(g.get("assesstimefinish") or 0) or None
-            if not due_at and cmid not in comp_map:
-                # May still be enriched from course_contents dates or calendar below
-                continue
             if not due_at:
                 continue
-            uid = f"glossary:{gid}"
-            cname = course_lookup.get(cid, f"Curso {cid}")
             sub_status = comp_map.get(cmid, "pending")
             events_by_uid[uid] = UpcomingEvent(
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(g.get("name") or "Glosario"),
+                title=title,
                 event_type="glossary",
                 due_at=due_at,
-                allow_from_at=int(g.get("assesstimestart") or 0) or None,
+                allow_from_at=allow_from,
                 status=classify_event_bucket(due_at, sub_status, now=ref_now),
                 submission_status=sub_status,
-                url=f"https://www.uneti.edu.ve/campus/mod/glossary/view.php?id={cmid}" if cmid else "",
-                description=_strip_html(str(g.get("intro") or "")),
-                last_modified=int(g.get("timemodified") or 0),
+                url=url,
+                description=desc,
+                last_modified=lastmod,
             )
 
         # 4. Forums (mod_forum_get_forums_by_courses)
@@ -358,28 +450,45 @@ class SyncService:
             fid = int(f.get("id") or 0)
             cid = int(f.get("course") or 0)
             cmid = int(f.get("cmid") or 0)
+            uid = f"forum:{fid}"
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
+            title = _unescape_text(f.get("name"), "Foro")
+            url = f"https://www.uneti.edu.ve/campus/mod/forum/view.php?id={cmid}" if cmid else ""
+            desc = _strip_html(str(f.get("intro") or ""))
+            lastmod = int(f.get("timemodified") or 0)
+            _register_cmid(
+                "forum",
+                cmid,
+                uid,
+                {
+                    "course_id": cid,
+                    "course_name": cname,
+                    "title": title,
+                    "url": url,
+                    "description": desc,
+                    "last_modified": lastmod,
+                },
+            )
             due_at = int(f.get("duedate") or 0) or None
             cutoff_at = int(f.get("cutoffdate") or 0) or None
             if not due_at:
                 due_at = cutoff_at or (int(f.get("assesstimefinish") or 0) or None)
             if not due_at:
                 continue
-            uid = f"forum:{fid}"
-            cname = course_lookup.get(cid, f"Curso {cid}")
             sub_status = comp_map.get(cmid, "pending")
             events_by_uid[uid] = UpcomingEvent(
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(f.get("name") or "Foro"),
+                title=title,
                 event_type="forum",
                 due_at=due_at,
                 cutoff_at=cutoff_at,
                 status=classify_event_bucket(due_at, sub_status, now=ref_now),
                 submission_status=sub_status,
-                url=f"https://www.uneti.edu.ve/campus/mod/forum/view.php?id={cmid}" if cmid else "",
-                description=_strip_html(str(f.get("intro") or "")),
-                last_modified=int(f.get("timemodified") or 0),
+                url=url,
+                description=desc,
+                last_modified=lastmod,
             )
 
         # 5. Workshops (mod_workshop_get_workshops_by_courses)
@@ -387,26 +496,45 @@ class SyncService:
             wid = int(w.get("id") or 0)
             cid = int(w.get("course") or 0)
             cmid = int(w.get("coursemodule") or 0)
+            uid = f"workshop:{wid}"
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
+            title = _unescape_text(w.get("name"), "Taller")
+            url = f"https://www.uneti.edu.ve/campus/mod/workshop/view.php?id={cmid}" if cmid else ""
+            desc = _strip_html(str(w.get("intro") or ""))
+            allow_from = int(w.get("submissionstart") or 0) or None
+            lastmod = int(w.get("timemodified") or 0)
+            _register_cmid(
+                "workshop",
+                cmid,
+                uid,
+                {
+                    "course_id": cid,
+                    "course_name": cname,
+                    "title": title,
+                    "url": url,
+                    "description": desc,
+                    "allow_from_at": allow_from,
+                    "last_modified": lastmod,
+                },
+            )
             due_at = int(w.get("submissionend") or 0) or int(w.get("assessmentend") or 0) or None
             if not due_at:
                 continue
-            uid = f"workshop:{wid}"
-            cname = course_lookup.get(cid, f"Curso {cid}")
             sub_status = comp_map.get(cmid, "pending")
             events_by_uid[uid] = UpcomingEvent(
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(w.get("name") or "Taller"),
+                title=title,
                 event_type="workshop",
                 due_at=due_at,
                 cutoff_at=int(w.get("assessmentend") or 0) or None,
-                allow_from_at=int(w.get("submissionstart") or 0) or None,
+                allow_from_at=allow_from,
                 status=classify_event_bucket(due_at, sub_status, now=ref_now),
                 submission_status=sub_status,
-                url=f"https://www.uneti.edu.ve/campus/mod/workshop/view.php?id={cmid}" if cmid else "",
-                description=_strip_html(str(w.get("intro") or "")),
-                last_modified=int(w.get("timemodified") or 0),
+                url=url,
+                description=desc,
+                last_modified=lastmod,
             )
 
         # 6. Lessons (mod_lesson_get_lessons_by_courses)
@@ -414,30 +542,49 @@ class SyncService:
             lid = int(l.get("id") or 0)
             cid = int(l.get("course") or 0)
             cmid = int(l.get("coursemodule") or 0)
+            uid = f"lesson:{lid}"
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
+            title = _unescape_text(l.get("name"), "Lección")
+            url = f"https://www.uneti.edu.ve/campus/mod/lesson/view.php?id={cmid}" if cmid else ""
+            desc = _strip_html(str(l.get("intro") or ""))
+            allow_from = int(l.get("available") or 0) or None
+            lastmod = int(l.get("timemodified") or 0)
+            _register_cmid(
+                "lesson",
+                cmid,
+                uid,
+                {
+                    "course_id": cid,
+                    "course_name": cname,
+                    "title": title,
+                    "url": url,
+                    "description": desc,
+                    "allow_from_at": allow_from,
+                    "last_modified": lastmod,
+                },
+            )
             due_at = int(l.get("deadline") or 0) or None
             if not due_at:
                 continue
-            uid = f"lesson:{lid}"
-            cname = course_lookup.get(cid, f"Curso {cid}")
             sub_status = comp_map.get(cmid, "pending")
             events_by_uid[uid] = UpcomingEvent(
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(l.get("name") or "Lección"),
+                title=title,
                 event_type="lesson",
                 due_at=due_at,
-                allow_from_at=int(l.get("available") or 0) or None,
+                allow_from_at=allow_from,
                 status=classify_event_bucket(due_at, sub_status, now=ref_now),
                 submission_status=sub_status,
-                url=f"https://www.uneti.edu.ve/campus/mod/lesson/view.php?id={cmid}" if cmid else "",
-                description=_strip_html(str(l.get("intro") or "")),
-                last_modified=int(l.get("timemodified") or 0),
+                url=url,
+                description=desc,
+                last_modified=lastmod,
             )
 
-        # 7. Course Contents fallback & completion enrichment (captures Moodle 4.x dates & completionexpected)
+        # 7. Course Contents fallback & completion enrichment (captures Moodle 4.x/5.x dates & cmid mappings)
         for cid, sections in (course_contents_map or {}).items():
-            cname = course_lookup.get(cid, f"Curso {cid}")
+            cname = _unescape_text(course_lookup.get(cid), f"Curso {cid}")
             for sec in sections:
                 for mod in sec.get("modules", []):
                     modname = str(mod.get("modname") or "").lower()
@@ -446,6 +593,21 @@ class SyncService:
                     if not modname or instance_id <= 0:
                         continue
                     uid = f"{modname}:{instance_id}"
+                    mod_title = _unescape_text(mod.get("name"), "Actividad")
+                    mod_url = str(mod.get("url") or "")
+                    mod_desc = _strip_html(str(mod.get("description") or ""))
+                    _register_cmid(
+                        modname,
+                        cmid,
+                        uid,
+                        {
+                            "course_id": cid,
+                            "course_name": cname,
+                            "title": mod_title,
+                            "url": mod_url,
+                            "description": mod_desc,
+                        },
+                    )
                     due_at = _extract_module_due_from_contents(mod)
                     comp_state = comp_map.get(cmid)
 
@@ -453,8 +615,8 @@ class SyncService:
                         existing = events_by_uid[uid]
                         if not existing.due_at and due_at:
                             existing.due_at = due_at
-                        if not existing.url and mod.get("url"):
-                            existing.url = str(mod["url"])
+                        if not existing.url and mod_url:
+                            existing.url = mod_url
                         if existing.submission_status == "pending" and comp_state == "submitted":
                             existing.submission_status = "submitted"
                         existing.status = classify_event_bucket(
@@ -471,17 +633,17 @@ class SyncService:
                         event_uid=uid,
                         course_id=cid,
                         course_name=cname,
-                        title=str(mod.get("name") or "Actividad"),
+                        title=mod_title,
                         event_type=ev_type,
                         due_at=due_at,
                         status=classify_event_bucket(due_at, sub_status, now=ref_now),
                         submission_status=sub_status,
-                        url=str(mod.get("url") or ""),
-                        description=_strip_html(str(mod.get("description") or "")),
+                        url=mod_url,
+                        description=mod_desc,
                         last_modified=0,
                     )
 
-        # 8. Calendar Action Events + Upcoming Calendar View (preserving modulename types & deduplicating)
+        # 8. Calendar Action Events + Upcoming Calendar View (resolving cmid -> canonical UID & nested course metadata)
         combined_cal_events: List[Dict[str, Any]] = []
         combined_cal_events.extend(calendar_payload.get("events", []))
         combined_cal_events.extend((upcoming_calendar_payload or {}).get("events", []))
@@ -490,28 +652,91 @@ class SyncService:
             comp = str(ev.get("component") or "calendar")
             modname = str(ev.get("modulename") or "").lower()
             if not modname and comp.startswith("mod_"):
-                modname = comp[4:]
-            instance_id = ev.get("instance") or ev.get("id")
-            candidate_uid = f"{modname}:{instance_id}" if modname and instance_id else ""
+                modname = comp[4:].lower()
+            raw_instance = int(ev.get("instance") or 0)
+            ev_url = str(ev.get("url") or "")
+            url_cmid = _extract_cmid_from_url(ev_url)
+
+            ev_course_obj = ev.get("course") if isinstance(ev.get("course"), dict) else {}
+            raw_cid = int(ev.get("courseid") or 0)
+            obj_cid = int(ev_course_obj.get("id") or 0)
+            cid = raw_cid if raw_cid > 1 else (obj_cid or raw_cid)
+            ev_cname = _unescape_text(
+                ev_course_obj.get("fullname") or ev_course_obj.get("fullnamedisplay")
+            )
+
+            resolved_cmid = 0
+            candidate_uid = ""
+            if modname and raw_instance and (modname, raw_instance) in mod_cmid_to_uid:
+                resolved_cmid = raw_instance
+                candidate_uid = mod_cmid_to_uid[(modname, raw_instance)]
+            elif modname and url_cmid and (modname, url_cmid) in mod_cmid_to_uid:
+                resolved_cmid = url_cmid
+                candidate_uid = mod_cmid_to_uid[(modname, url_cmid)]
+            elif raw_instance and raw_instance in cmid_to_uid:
+                resolved_cmid = raw_instance
+                candidate_uid = cmid_to_uid[raw_instance]
+            elif url_cmid and url_cmid in cmid_to_uid:
+                resolved_cmid = url_cmid
+                candidate_uid = cmid_to_uid[url_cmid]
+            elif modname and raw_instance:
+                resolved_cmid = url_cmid or raw_instance
+                candidate_uid = f"{modname}:{raw_instance}"
+            else:
+                resolved_cmid = url_cmid
+
+            ev_eventtype = str(ev.get("eventtype") or "").lower()
+            cal_ts = int(ev.get("timestart") or ev.get("timesort") or 0) or None
+
             if candidate_uid and candidate_uid in events_by_uid:
                 existing = events_by_uid[candidate_uid]
-                if not existing.url and ev.get("url"):
-                    existing.url = str(ev["url"])
-                if not existing.due_at:
-                    cal_due = int(ev.get("timestart") or ev.get("timesort") or 0) or None
-                    if cal_due:
-                        existing.due_at = cal_due
+                if not existing.url and ev_url:
+                    existing.url = ev_url
+                if existing.course_id <= 1 and cid > 1:
+                    existing.course_id = cid
+                    existing.course_name = (
+                        _unescape_text(course_lookup.get(cid))
+                        or ev_cname
+                        or existing.course_name
+                    )
+                if cal_ts:
+                    if ev_eventtype == "open":
+                        if not existing.allow_from_at:
+                            existing.allow_from_at = cal_ts
+                    elif not existing.due_at:
+                        existing.due_at = cal_ts
                         existing.status = classify_event_bucket(
                             existing.due_at, existing.submission_status, now=ref_now
                         )
                 continue
 
-            uid = candidate_uid or f"{comp}:{ev.get('id') or instance_id}"
+            uid = candidate_uid or f"{comp}:{ev.get('id') or raw_instance}"
             if uid in events_by_uid:
                 continue
-            cid = int(ev.get("courseid") or 0)
-            cname = course_lookup.get(cid, "General UNETI" if cid == 0 else f"Curso {cid}")
-            due_at = int(ev.get("timestart") or ev.get("timesort") or 0) or None
+
+            meta = cmid_meta.get(resolved_cmid, {}) if resolved_cmid > 0 else {}
+            if cid <= 1 and int(meta.get("course_id") or 0) > 1:
+                cid = int(meta["course_id"])
+
+            if cid in course_lookup:
+                cname = _unescape_text(course_lookup[cid])
+            elif ev_cname and cid > 1:
+                cname = ev_cname
+            elif meta.get("course_name"):
+                cname = str(meta["course_name"])
+            elif cid <= 1:
+                cname = "General UNETI"
+            else:
+                cname = f"Curso {cid}"
+
+            due_at = None if ev_eventtype == "open" else cal_ts
+            allow_from_at = cal_ts if ev_eventtype == "open" else meta.get("allow_from_at")
+            sub_status = comp_map.get(resolved_cmid, "pending") if resolved_cmid > 0 else "pending"
+            title = (
+                meta.get("title")
+                or _unescape_text(ev.get("activityname"))
+                or _unescape_text(ev.get("name"), "Evento del curso")
+            )
             ev_type = (
                 modname
                 if modname in ("assign", "quiz", "glossary", "forum", "workshop", "lesson")
@@ -521,14 +746,15 @@ class SyncService:
                 event_uid=uid,
                 course_id=cid,
                 course_name=cname,
-                title=str(ev.get("name") or "Evento del curso"),
+                title=title,
                 event_type=ev_type,
                 due_at=due_at,
-                status=classify_event_bucket(due_at, "pending", now=ref_now),
-                submission_status="pending",
-                url=str(ev.get("url") or ""),
-                description=_strip_html(str(ev.get("description") or "")),
-                last_modified=int(ev.get("timemodified") or 0),
+                allow_from_at=allow_from_at,
+                status=classify_event_bucket(due_at, sub_status, now=ref_now),
+                submission_status=sub_status,
+                url=ev_url or str(meta.get("url") or ""),
+                description=str(meta.get("description") or "") or _strip_html(str(ev.get("description") or "")),
+                last_modified=int(ev.get("timemodified") or meta.get("last_modified") or 0),
             )
 
         sorted_events = sorted(
@@ -581,8 +807,8 @@ class SyncService:
             courses = [
                 Course(
                     course_id=int(c["id"]),
-                    fullname=str(c.get("fullname") or f"Curso {c['id']}"),
-                    shortname=str(c.get("shortname") or ""),
+                    fullname=_unescape_text(c.get("fullname"), f"Curso {c['id']}"),
+                    shortname=_unescape_text(c.get("shortname")),
                     last_synced=now_str,
                 )
                 for c in raw_courses

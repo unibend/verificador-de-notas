@@ -497,6 +497,188 @@ class TestSyncServiceWithMockMoodle(unittest.TestCase):
         self.assertEqual(self.repo.load_preferences(), prefs)
         self.assertEqual(self.repo.load_ui_layout(), layout)
 
+    def test_calendar_cmid_dedup_nested_course_and_html_unescape(self):
+        now = 1_797_000_000
+        course_lookup = {
+            1866: "Proyecto Sociotecnológico III M1 (Infor)-Sección 9B-2026-2",
+            1873: "Sistemas operativos (Informática) -Sección 8A-B-2026-2",
+            1875: "Gerencia estratégica - PNFII-Sección 8A-B-2026-2",
+        }
+        assign_payload = {
+            "courses": [
+                {
+                    "id": 1875,
+                    "fullname": "Gerencia estratégica - PNFII-Sección 8A-B-2026-2",
+                    "assignments": [
+                        {
+                            "id": 6383,
+                            "cmid": 62180,
+                            "course": 1875,
+                            "name": "Vamos a Consolidar Aprendizajes : Síntesis",
+                            "duedate": now + 44 * 3600,
+                            "cutoffdate": 0,
+                            "allowsubmissionsfromdate": now - 86400,
+                            "timemodified": now - 3600,
+                            "intro": "",
+                        }
+                    ],
+                }
+            ]
+        }
+        forum_payload = [
+            {
+                "id": 4860,
+                "cmid": 62191,
+                "course": 1875,
+                "name": "Foro “Los Modelos Estratégicos&#34;",
+                "duedate": now + 45 * 86400,
+                "cutoffdate": 0,
+                "timemodified": now - 3600,
+                "intro": "",
+            }
+        ]
+        glossary_payload = {
+            "glossaries": [
+                {
+                    "id": 412,
+                    "coursemodule": 62088,
+                    "course": 1873,
+                    "name": "Curiosidades de los sistemas operativos",
+                    "assesstimefinish": 0,
+                    "timemodified": now - 3600,
+                    "intro": "",
+                }
+            ]
+        }
+        course_contents_map = {
+            1866: [
+                {
+                    "id": 1,
+                    "modules": [
+                        {
+                            "id": 61902,
+                            "instance": 2087,
+                            "modname": "feedback",
+                            "name": "POSTULACIÓN PARA PROYECTO SOCIOTECNOLÓGICO",
+                            "url": "https://www.uneti.edu.ve/campus/mod/feedback/view.php?id=61902",
+                            "dates": [{"label": "Cierra:", "timestamp": now + 45 * 3600}],
+                        }
+                    ],
+                }
+            ],
+            1873: [
+                {
+                    "id": 2,
+                    "modules": [
+                        {
+                            "id": 62088,
+                            "instance": 412,
+                            "modname": "glossary",
+                            "name": "Curiosidades de los sistemas operativos",
+                            "url": "https://www.uneti.edu.ve/campus/mod/glossary/view.php?id=62088",
+                            "dates": [],
+                        }
+                    ],
+                }
+            ],
+        }
+        # Moodle 5 calendar feeds put cmid into ev["instance"], courseid=None, and nested ev["course"]
+        cal_events = [
+            {
+                "id": 23720,
+                "name": "Vencimiento de Vamos a Consolidar Aprendizajes : Síntesis",
+                "activityname": "Vamos a Consolidar Aprendizajes : Síntesis",
+                "modulename": "assign",
+                "component": "mod_assign",
+                "eventtype": "due",
+                "instance": 62180,
+                "courseid": None,
+                "course": {"id": 1875, "fullname": course_lookup[1875]},
+                "timestart": now + 44 * 3600,
+                "timesort": now + 44 * 3600,
+                "url": "https://www.uneti.edu.ve/campus/mod/assign/view.php?id=62180",
+            },
+            {
+                "id": 23355,
+                "name": "POSTULACIÓN PARA PROYECTO SOCIOTECNOLÓGICO cierra",
+                "activityname": "POSTULACIÓN PARA PROYECTO SOCIOTECNOLÓGICO",
+                "modulename": "feedback",
+                "component": "mod_feedback",
+                "eventtype": "close",
+                "instance": 61902,
+                "courseid": None,
+                "course": {"id": 1866, "fullname": course_lookup[1866]},
+                "timestart": now + 45 * 3600,
+                "timesort": now + 45 * 3600,
+                "url": "https://www.uneti.edu.ve/campus/mod/feedback/view.php?id=61902",
+            },
+            {
+                "id": 24325,
+                "name": "Curiosidades de los sistemas operativos debería ser completado",
+                "activityname": "Curiosidades de los sistemas operativos",
+                "modulename": "glossary",
+                "component": "mod_glossary",
+                "eventtype": "expectcompletionon",
+                "instance": 62088,
+                "courseid": None,
+                "course": {"id": 1873, "fullname": course_lookup[1873]},
+                "timestart": now + 3 * 86400,
+                "timesort": now + 3 * 86400,
+                "url": "https://www.uneti.edu.ve/campus/mod/glossary/view.php?id=62088",
+            },
+            {
+                "id": 23871,
+                "name": "Foro “Los Modelos Estratégicos&#34; pendiente",
+                "activityname": "Foro “Los Modelos Estratégicos&#34;",
+                "modulename": "forum",
+                "component": "mod_forum",
+                "eventtype": "due",
+                "instance": 62191,
+                "courseid": None,
+                "course": {"id": 1875, "fullname": course_lookup[1875]},
+                "timestart": now + 45 * 86400,
+                "timesort": now + 45 * 86400,
+                "url": "https://www.uneti.edu.ve/campus/mod/forum/view.php?id=62191",
+            },
+            {
+                "id": 99999,
+                "name": "Mantenimiento Programado Campus",
+                "component": "calendar",
+                "eventtype": "site",
+                "courseid": 0,
+                "timestart": now + 10 * 86400,
+                "timesort": now + 10 * 86400,
+                "url": "",
+            },
+        ]
+        events = SyncService.normalize_events(
+            course_lookup=course_lookup,
+            assign_payload=assign_payload,
+            quiz_payload={},
+            calendar_payload={"events": cal_events},
+            submission_map={},
+            now_ts=now,
+            glossary_payload=glossary_payload,
+            forum_payload=forum_payload,
+            course_contents_map=course_contents_map,
+            completion_map={62088: "submitted"},
+            upcoming_calendar_payload={"events": cal_events[:3]},
+        )
+        by_uid = {ev.event_uid: ev for ev in events}
+        self.assertEqual(
+            set(by_uid.keys()),
+            {"assign:6383", "feedback:2087", "glossary:412", "forum:4860", "calendar:99999"},
+        )
+        self.assertEqual(by_uid["assign:6383"].course_id, 1875)
+        self.assertEqual(by_uid["feedback:2087"].course_id, 1866)
+        self.assertEqual(by_uid["glossary:412"].course_id, 1873)
+        self.assertEqual(by_uid["glossary:412"].course_name, course_lookup[1873])
+        self.assertEqual(by_uid["glossary:412"].title, "Curiosidades de los sistemas operativos")
+        self.assertEqual(by_uid["glossary:412"].submission_status, "submitted")
+        self.assertEqual(by_uid["glossary:412"].status, "submitted")
+        self.assertEqual(by_uid["forum:4860"].title, 'Foro “Los Modelos Estratégicos"')
+        self.assertEqual(by_uid["calendar:99999"].course_name, "General UNETI")
+
 
 if __name__ == "__main__":
     unittest.main()
