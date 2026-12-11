@@ -256,6 +256,10 @@ class AppPreferences:
     use_mock_transport: bool = False
     active_username: str = ""
     dashboard_view_mode: str = "cards"  # cards | list
+    auto_start_enabled: bool = False
+    start_minimized_to_tray: bool = True
+    auto_check_updates: bool = True
+    last_update_check_ts: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -278,6 +282,10 @@ class AppPreferences:
             use_mock_transport=bool(data.get("use_mock_transport", False)),
             active_username=str(data.get("active_username", "")),
             dashboard_view_mode=view_mode if view_mode in ("cards", "list") else "cards",
+            auto_start_enabled=bool(data.get("auto_start_enabled", False)),
+            start_minimized_to_tray=bool(data.get("start_minimized_to_tray", True)),
+            auto_check_updates=bool(data.get("auto_check_updates", True)),
+            last_update_check_ts=max(0, int(data.get("last_update_check_ts") or 0)),
         )
 
 
@@ -305,6 +313,7 @@ class SyncResult:
     token_expired: bool = False
     is_initial_sync: bool = False
     synced_at: str = ""
+    cancelled: bool = False
 
 
 def build_course_summaries(grades: List[GradeItem]) -> List[CourseGradeSummary]:

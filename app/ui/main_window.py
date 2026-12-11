@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -70,7 +70,11 @@ class MainWindow(QMainWindow):
             self._switch_tab("settings")
         else:
             self._switch_tab("dashboard")
-            if self.coordinator.preferences.use_mock_transport and not self.coordinator.repository.has_snapshot():
+            if (
+                self.coordinator.preferences.use_mock_transport
+                and not self.coordinator.repository.has_snapshot()
+                and not self.coordinator.launched_minimized
+            ):
                 QTimer.singleShot(150, lambda: self.coordinator.trigger_sync(is_background=False))
 
     def _build_ui(self) -> None:
@@ -122,7 +126,7 @@ class MainWindow(QMainWindow):
         self.verify_btn = QPushButton("Verificar Ahora")
         self.verify_btn.setObjectName("PrimaryBtn")
         self.verify_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.verify_btn.clicked.connect(lambda: self.coordinator.trigger_sync(is_background=False))
+        self.verify_btn.clicked.connect(self._on_verify_btn_clicked)
 
         self._top_row1.addWidget(self._nav_host, stretch=1)
         self._top_row1.addWidget(self._top_spacer)
@@ -189,12 +193,14 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.coordinator.sync_started.connect(self._on_sync_started)
+        self.coordinator.sync_cancelling.connect(self._on_sync_cancelling)
         self.coordinator.sync_progress.connect(self._on_sync_progress)
         self.coordinator.sync_finished.connect(self._on_sync_finished)
         self.coordinator.preferences_changed.connect(self._on_preferences_changed)
         self.coordinator.auth_changed.connect(self._on_auth_changed)
         self.coordinator.toast_requested.connect(self.show_toast)
         self.coordinator.toast_action_requested.connect(self.show_toast_with_action)
+        self.coordinator.open_url_requested.connect(lambda url: QDesktopServices.openUrl(QUrl(url)))
         self.dashboard_view.open_course_events.connect(self._jump_to_course_events)
         self.dashboard_view.open_course_grades.connect(self._jump_to_course_grades)
         self.dashboard_view.open_settings.connect(lambda: self._switch_tab("settings"))
@@ -214,6 +220,10 @@ class MainWindow(QMainWindow):
             btn.style().polish(btn)
         if hasattr(widget, "refresh"):
             widget.refresh()
+
+    def open_settings_tab(self, subtab: str = "app") -> None:
+        self._switch_tab("settings")
+        self.settings_view.open_subtab(subtab)
 
     def _sync_dev_tab_visibility(self) -> None:
         dev_enabled = self.coordinator.preferences.developer_mode
@@ -259,6 +269,11 @@ class MainWindow(QMainWindow):
         elif event.type() == QEvent.Type.WindowStateChange:
             self.coordinator.layout_manager.schedule_save()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not event.spontaneous():
+            self.coordinator.notify_window_opened_manually()
+
     def show_duplicate_instance_alert(self) -> None:
         if self.isMinimized():
             self.showNormal()
@@ -266,6 +281,7 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         self.coordinator.claim_leadership()
+        self.coordinator.notify_window_opened_manually()
         self.show_toast(
             "warning",
             "La aplicación ya está en ejecución. Cierra la instancia anterior si deseas abrir una nueva.",
@@ -307,10 +323,27 @@ class MainWindow(QMainWindow):
         self.events_view.refresh()
         self.grades_view.refresh()
 
+    def _on_verify_btn_clicked(self) -> None:
+        if self.coordinator.is_syncing():
+            self.coordinator.cancel_sync()
+        else:
+            self.coordinator.trigger_sync(is_background=False)
+
+    def _repolish_verify_btn(self) -> None:
+        self.verify_btn.style().unpolish(self.verify_btn)
+        self.verify_btn.style().polish(self.verify_btn)
+
     def _on_sync_started(self) -> None:
-        self.verify_btn.setEnabled(False)
-        self.verify_btn.setText("Sincronizando...")
+        self.verify_btn.setEnabled(True)
+        self.verify_btn.setText("Detener")
+        self.verify_btn.setObjectName("DangerBtn")
+        self._repolish_verify_btn()
         self.progress_bar.show()
+
+    def _on_sync_cancelling(self) -> None:
+        self.verify_btn.setEnabled(False)
+        self.verify_btn.setText("Deteniendo...")
+        self.show_toast("info", "Deteniendo verificación...", auto_hide_ms=0)
 
     def _on_sync_progress(self, message: str) -> None:
         self.show_toast("info", message, auto_hide_ms=0)
@@ -318,7 +351,13 @@ class MainWindow(QMainWindow):
     def _on_sync_finished(self, result: SyncResult) -> None:
         self.verify_btn.setEnabled(True)
         self.verify_btn.setText("Verificar Ahora")
+        self.verify_btn.setObjectName("PrimaryBtn")
+        self._repolish_verify_btn()
         self.progress_bar.hide()
+
+        if result.cancelled:
+            self.developer_view.refresh_logs()
+            return
 
         self.dashboard_view.refresh()
         self.events_view.refresh()

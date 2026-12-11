@@ -5,6 +5,7 @@ from __future__ import annotations
 import html as _html
 import json
 import re
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,13 @@ from .models import (
     classify_event_bucket,
     format_unix_timestamp,
 )
-from .moodle_client import MoodleAuthError, MoodleError, MoodleNetworkError, MoodleTransport
+from .moodle_client import (
+    MoodleAuthError,
+    MoodleError,
+    MoodleNetworkError,
+    MoodleTransport,
+    SyncCancelledError,
+)
 from .storage import StorageRepository
 
 logger = get_logger("sync_service")
@@ -769,13 +776,20 @@ class SyncService:
         progress_cb=None,
         now_ts: Optional[int] = None,
         leader_check: Optional[Callable[[], bool]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> SyncResult:
         """Execute a full sync cycle against the active MoodleTransport."""
         def report(msg: str) -> None:
             if progress_cb:
                 progress_cb(msg)
 
+        def check_cancel() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise SyncCancelledError("Verificación detenida por el usuario.")
+
+        self.transport.set_cancel_event(cancel_event)
         try:
+            check_cancel()
             if leader_check is not None and not leader_check():
                 return SyncResult(
                     success=False,
@@ -784,16 +798,19 @@ class SyncService:
 
             report("Verificando conectividad con UNETI...")
             if not self.transport.check_connectivity():
+                check_cancel()
                 return SyncResult(
                     success=False,
                     error_message="No hay conexión a internet o el sitio de UNETI no está disponible.",
                     raw_dumps=self._flush_dumps(),
                 )
 
+            check_cancel()
             report("Validando sesión de usuario...")
             site_info = self.transport.get_site_info(token)
             userid = site_info.get("userid")
             if not userid:
+                check_cancel()
                 return SyncResult(
                     success=False,
                     error_message="No se pudo obtener el identificador de usuario.",
@@ -801,6 +818,7 @@ class SyncService:
                     raw_dumps=self._flush_dumps(),
                 )
 
+            check_cancel()
             report("Obteniendo cursos inscritos...")
             raw_courses = self.transport.get_enrolled_courses(token, int(userid))
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -817,6 +835,7 @@ class SyncService:
             course_lookup = {c.course_id: c.fullname for c in courses}
             course_ids = [c.course_id for c in courses]
 
+            check_cancel()
             report("Descargando cursos, calificaciones y entregas en paralelo...")
             all_grades: List[GradeItem] = []
             course_contents_map: Dict[int, List[Dict[str, Any]]] = {}
@@ -836,183 +855,201 @@ class SyncService:
             ref_now = int(now_ts if now_ts is not None else time.time())
 
             def _safe_optional(fn, label: str, default):
+                check_cancel()
                 try:
                     return fn()
-                except (MoodleAuthError, MoodleNetworkError):
+                except (MoodleAuthError, MoodleNetworkError, SyncCancelledError):
                     raise
                 except MoodleError as exc:
                     logger.debug(f"{label} skipped: {exc}")
                     return default
 
             with ThreadPoolExecutor(max_workers=5) as executor:
-                course_futures = []
-                for course in courses:
-                    cid = course.course_id
-                    cname = course.fullname
-                    course_futures.append(
-                        (
-                            course,
-                            executor.submit(self.transport.get_course_grades, token, cid, uid_int),
-                            executor.submit(
-                                _safe_optional,
-                                lambda c=cid: self.transport.get_course_blocks(token, c),
-                                f"core_block_get_course_blocks({cid})",
-                                None,
-                            ),
-                            executor.submit(
-                                _safe_optional,
-                                lambda c=cid: self.transport.get_course_contents(token, c),
-                                f"core_course_get_contents({cid})",
-                                None,
-                            ),
-                            executor.submit(
-                                _safe_optional,
-                                lambda c=cid: self.transport.get_activities_completion_status(token, c, uid_int),
-                                f"core_completion_get_activities_completion_status({cid})",
-                                None,
-                            ),
-                        )
-                    )
+                all_futures: List[Any] = []
 
-                assign_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_assignments(token, course_ids),
-                        "mod_assign_get_assignments",
-                        {},
-                    )
-                    if course_ids
-                    else None
-                )
-                quiz_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_quizzes(token, course_ids),
-                        "mod_quiz_get_quizzes_by_courses",
-                        {},
-                    )
-                    if course_ids
-                    else None
-                )
-                glossary_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_glossaries(token, course_ids),
-                        "mod_glossary_get_glossaries_by_courses",
-                        {},
-                    )
-                    if course_ids
-                    else None
-                )
-                forum_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_forums(token, course_ids),
-                        "mod_forum_get_forums_by_courses",
-                        [],
-                    )
-                    if course_ids
-                    else None
-                )
-                workshop_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_workshops(token, course_ids),
-                        "mod_workshop_get_workshops_by_courses",
-                        {},
-                    )
-                    if course_ids
-                    else None
-                )
-                lesson_fut = (
-                    executor.submit(
-                        _safe_optional,
-                        lambda: self.transport.get_lessons(token, course_ids),
-                        "mod_lesson_get_lessons_by_courses",
-                        {},
-                    )
-                    if course_ids
-                    else None
-                )
-                cal_fut = executor.submit(
-                    _safe_optional,
-                    lambda: self.transport.get_calendar_events(
-                        token, timesort_from=max(0, ref_now - 14 * 86400), limitnum=50
-                    ),
-                    "core_calendar_get_action_events_by_timesort",
-                    {},
-                )
-                upcoming_fut = executor.submit(
-                    _safe_optional,
-                    lambda: self.transport.get_calendar_upcoming_view(token),
-                    "core_calendar_get_calendar_upcoming_view",
-                    {},
-                )
+                def _submit(fn, *fargs, **fkwargs):
+                    fut = executor.submit(fn, *fargs, **fkwargs)
+                    all_futures.append(fut)
+                    return fut
 
-                # Wait for assignment list first so submission checks can run in parallel with remaining tasks
-                sub_futures: List[tuple[int, Any]] = []
-                if assign_fut is not None:
-                    assign_payload = assign_fut.result() or {}
-                    for course_entry in assign_payload.get("courses", []):
-                        for a in course_entry.get("assignments", []):
-                            aid = int(a.get("id") or 0)
-                            if aid <= 0:
-                                continue
-                            sub_futures.append(
-                                (
-                                    aid,
-                                    executor.submit(
-                                        _safe_optional,
-                                        lambda assign_id=aid: self.transport.get_assignment_submission_status(
-                                            token, assign_id, uid_int
-                                        ),
-                                        f"mod_assign_get_submission_status({aid})",
-                                        None,
-                                    ),
-                                )
+                try:
+                    course_futures = []
+                    for course in courses:
+                        check_cancel()
+                        cid = course.course_id
+                        course_futures.append(
+                            (
+                                course,
+                                _submit(self.transport.get_course_grades, token, cid, uid_int),
+                                _submit(
+                                    _safe_optional,
+                                    lambda c=cid: self.transport.get_course_blocks(token, c),
+                                    f"core_block_get_course_blocks({cid})",
+                                    None,
+                                ),
+                                _submit(
+                                    _safe_optional,
+                                    lambda c=cid: self.transport.get_course_contents(token, c),
+                                    f"core_course_get_contents({cid})",
+                                    None,
+                                ),
+                                _submit(
+                                    _safe_optional,
+                                    lambda c=cid: self.transport.get_activities_completion_status(token, c, uid_int),
+                                    f"core_completion_get_activities_completion_status({cid})",
+                                    None,
+                                ),
                             )
+                        )
 
-                for course, grade_fut, block_fut, contents_fut, comp_fut in course_futures:
-                    grade_payload = grade_fut.result()
-                    all_grades.extend(
-                        self.extract_grade_items(course.fullname, course.course_id, grade_payload)
+                    assign_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_assignments(token, course_ids),
+                            "mod_assign_get_assignments",
+                            {},
+                        )
+                        if course_ids
+                        else None
+                    )
+                    quiz_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_quizzes(token, course_ids),
+                            "mod_quiz_get_quizzes_by_courses",
+                            {},
+                        )
+                        if course_ids
+                        else None
+                    )
+                    glossary_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_glossaries(token, course_ids),
+                            "mod_glossary_get_glossaries_by_courses",
+                            {},
+                        )
+                        if course_ids
+                        else None
+                    )
+                    forum_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_forums(token, course_ids),
+                            "mod_forum_get_forums_by_courses",
+                            [],
+                        )
+                        if course_ids
+                        else None
+                    )
+                    workshop_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_workshops(token, course_ids),
+                            "mod_workshop_get_workshops_by_courses",
+                            {},
+                        )
+                        if course_ids
+                        else None
+                    )
+                    lesson_fut = (
+                        _submit(
+                            _safe_optional,
+                            lambda: self.transport.get_lessons(token, course_ids),
+                            "mod_lesson_get_lessons_by_courses",
+                            {},
+                        )
+                        if course_ids
+                        else None
+                    )
+                    cal_fut = _submit(
+                        _safe_optional,
+                        lambda: self.transport.get_calendar_events(
+                            token, timesort_from=max(0, ref_now - 14 * 86400), limitnum=50
+                        ),
+                        "core_calendar_get_action_events_by_timesort",
+                        {},
+                    )
+                    upcoming_fut = _submit(
+                        _safe_optional,
+                        lambda: self.transport.get_calendar_upcoming_view(token),
+                        "core_calendar_get_calendar_upcoming_view",
+                        {},
                     )
 
-                    blocks_payload = block_fut.result()
-                    if blocks_payload:
-                        url, title, platform = extract_course_channel_info(blocks_payload)
-                        course.channel_url = url
-                        course.channel_title = title
-                        course.channel_platform = platform
+                    # Wait for assignment list first so submission checks can run in parallel with remaining tasks
+                    sub_futures: List[tuple[int, Any]] = []
+                    if assign_fut is not None:
+                        check_cancel()
+                        assign_payload = assign_fut.result() or {}
+                        for course_entry in assign_payload.get("courses", []):
+                            for a in course_entry.get("assignments", []):
+                                check_cancel()
+                                aid = int(a.get("id") or 0)
+                                if aid <= 0:
+                                    continue
+                                sub_futures.append(
+                                    (
+                                        aid,
+                                        _submit(
+                                            _safe_optional,
+                                            lambda assign_id=aid: self.transport.get_assignment_submission_status(
+                                                token, assign_id, uid_int
+                                            ),
+                                            f"mod_assign_get_submission_status({aid})",
+                                            None,
+                                        ),
+                                    )
+                                )
 
-                    contents_payload = contents_fut.result()
-                    if contents_payload is not None:
-                        course_contents_map[course.course_id] = contents_payload
+                    for course, grade_fut, block_fut, contents_fut, comp_fut in course_futures:
+                        check_cancel()
+                        grade_payload = grade_fut.result()
+                        all_grades.extend(
+                            self.extract_grade_items(course.fullname, course.course_id, grade_payload)
+                        )
 
-                    comp_payload = comp_fut.result()
-                    if comp_payload:
-                        for st in comp_payload.get("statuses", []):
-                            cmid = int(st.get("cmid") or 0)
-                            if cmid > 0 and int(st.get("state") or 0) in (1, 2):
-                                completion_map[cmid] = "submitted"
+                        blocks_payload = block_fut.result()
+                        if blocks_payload:
+                            url, title, platform = extract_course_channel_info(blocks_payload)
+                            course.channel_url = url
+                            course.channel_title = title
+                            course.channel_platform = platform
 
-                for aid, sfut in sub_futures:
-                    sub_payload = sfut.result()
-                    if sub_payload is not None:
-                        submission_map[aid] = self._extract_submission_status(sub_payload)
+                        contents_payload = contents_fut.result()
+                        if contents_payload is not None:
+                            course_contents_map[course.course_id] = contents_payload
 
-                if quiz_fut is not None:
-                    quiz_payload = quiz_fut.result() or {}
-                if glossary_fut is not None:
-                    glossary_payload = glossary_fut.result() or {}
-                if forum_fut is not None:
-                    forum_payload = forum_fut.result() or []
-                if workshop_fut is not None:
-                    workshop_payload = workshop_fut.result() or {}
-                if lesson_fut is not None:
-                    lesson_payload = lesson_fut.result() or {}
-                calendar_payload = cal_fut.result() or {}
-                upcoming_calendar_payload = upcoming_fut.result() or {}
+                        comp_payload = comp_fut.result()
+                        if comp_payload:
+                            for st in comp_payload.get("statuses", []):
+                                cmid = int(st.get("cmid") or 0)
+                                if cmid > 0 and int(st.get("state") or 0) in (1, 2):
+                                    completion_map[cmid] = "submitted"
+
+                    for aid, sfut in sub_futures:
+                        check_cancel()
+                        sub_payload = sfut.result()
+                        if sub_payload is not None:
+                            submission_map[aid] = self._extract_submission_status(sub_payload)
+
+                    check_cancel()
+                    if quiz_fut is not None:
+                        quiz_payload = quiz_fut.result() or {}
+                    if glossary_fut is not None:
+                        glossary_payload = glossary_fut.result() or {}
+                    if forum_fut is not None:
+                        forum_payload = forum_fut.result() or []
+                    if workshop_fut is not None:
+                        workshop_payload = workshop_fut.result() or {}
+                    if lesson_fut is not None:
+                        lesson_payload = lesson_fut.result() or {}
+                    calendar_payload = cal_fut.result() or {}
+                    upcoming_calendar_payload = upcoming_fut.result() or {}
+                except BaseException:
+                    for fut in all_futures:
+                        fut.cancel()
+                    raise
 
             events = self.normalize_events(
                 course_lookup,
@@ -1030,6 +1067,7 @@ class SyncService:
                 upcoming_calendar_payload=upcoming_calendar_payload,
             )
 
+            check_cancel()
             report("Comparando cambios con historial local...")
             is_initial = not self.repository.has_snapshot()
             prev_courses = self.repository.load_courses()
@@ -1046,8 +1084,9 @@ class SyncService:
                 is_initial=is_initial,
             )
 
+            check_cancel()
             if leader_check is not None and not leader_check():
-                self.transport.pop_captured_dumps()
+                self.transport.clear_captured_dumps()
                 return SyncResult(
                     success=False,
                     error_message="Sincronización omitida: otra instancia asumió el liderazgo.",
@@ -1070,7 +1109,23 @@ class SyncService:
                 synced_at=now_str,
             )
 
+        except SyncCancelledError:
+            self.transport.clear_captured_dumps()
+            logger.info("Verificación detenida por el usuario (sin cambios guardados en la base de datos).")
+            return SyncResult(
+                success=False,
+                cancelled=True,
+                error_message="Verificación detenida por el usuario.",
+            )
         except MoodleAuthError as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                self.transport.clear_captured_dumps()
+                logger.info("Verificación detenida por el usuario (sin cambios guardados en la base de datos).")
+                return SyncResult(
+                    success=False,
+                    cancelled=True,
+                    error_message="Verificación detenida por el usuario.",
+                )
             return SyncResult(
                 success=False,
                 error_message=str(exc),
@@ -1078,18 +1133,36 @@ class SyncService:
                 raw_dumps=self._flush_dumps(),
             )
         except MoodleNetworkError as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                self.transport.clear_captured_dumps()
+                logger.info("Verificación detenida por el usuario (sin cambios guardados en la base de datos).")
+                return SyncResult(
+                    success=False,
+                    cancelled=True,
+                    error_message="Verificación detenida por el usuario.",
+                )
             return SyncResult(
                 success=False,
                 error_message=str(exc),
                 raw_dumps=self._flush_dumps(),
             )
         except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                self.transport.clear_captured_dumps()
+                logger.info("Verificación detenida por el usuario (sin cambios guardados en la base de datos).")
+                return SyncResult(
+                    success=False,
+                    cancelled=True,
+                    error_message="Verificación detenida por el usuario.",
+                )
             logger.exception("Unexpected error during sync")
             return SyncResult(
                 success=False,
                 error_message=f"Error inesperado durante la sincronización: {exc}",
                 raw_dumps=self._flush_dumps(),
             )
+        finally:
+            self.transport.set_cancel_event(None)
 
     def _flush_dumps(self) -> List[Any]:
         dumps = self.transport.pop_captured_dumps()

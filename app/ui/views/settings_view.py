@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -25,12 +26,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ... import __version__
+from ...core.desktop_integration import (
+    get_install_status,
+    install_desktop_app,
+    set_autostart,
+    uninstall_desktop_app,
+)
 from ...core.models import AppPreferences, grades_to_csv_string
 from ...core.sound_engine import (
     PRESET_MELODIES,
     import_custom_melody,
     sample_json_melody_text,
 )
+from ...core.updater import UpdateCheckResult
 from ..sync_coordinator import SyncCoordinator
 from ..widgets import FlowLayout, ToggleSwitch
 
@@ -52,10 +61,23 @@ class SettingsView(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
-        self.tabs.addTab(self._build_account_tab(), "Cuenta")
-        self.tabs.addTab(self._build_sync_tab(), "Sincronización")
-        self.tabs.addTab(self._build_advanced_tab(), "Avanzado")
+        self._tab_indices = {
+            "account": self.tabs.addTab(self._build_account_tab(), "Cuenta"),
+            "sync": self.tabs.addTab(self._build_sync_tab(), "Sincronización"),
+            "app": self.tabs.addTab(self._build_app_tab(), "Aplicación"),
+            "advanced": self.tabs.addTab(self._build_advanced_tab(), "Avanzado"),
+        }
         root.addWidget(self.tabs)
+
+        self.coordinator.update_check_started.connect(self._on_update_check_started)
+        self.coordinator.update_check_finished.connect(self._on_update_check_finished)
+        self.coordinator.ota_download_progress.connect(self._on_ota_progress)
+        self.coordinator.ota_finished.connect(self._on_ota_finished)
+
+    def open_subtab(self, key: str) -> None:
+        idx = self._tab_indices.get(key)
+        if idx is not None:
+            self.tabs.setCurrentIndex(idx)
 
     def _wrap_scroll(self, inner: QWidget) -> QScrollArea:
         scroll = QScrollArea()
@@ -333,6 +355,154 @@ class SettingsView(QWidget):
         lay.addStretch()
         return self._wrap_scroll(page)
 
+    def _build_app_tab(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(16)
+
+        # Card 1: Per-User Desktop Installation
+        install_card = QFrame()
+        install_card.setObjectName("Card")
+        inst_lay = QVBoxLayout(install_card)
+        inst_lay.setContentsMargins(20, 18, 20, 18)
+        inst_lay.setSpacing(12)
+
+        inst_title = QLabel("Instalación en el Equipo")
+        inst_title.setObjectName("SectionTitle")
+        inst_lay.addWidget(inst_title)
+
+        self.install_status_label = QLabel("")
+        self.install_status_label.setObjectName("MutedText")
+        self.install_status_label.setWordWrap(True)
+        inst_lay.addWidget(self.install_status_label)
+
+        inst_btn_host = QWidget()
+        inst_btn_flow = FlowLayout(inst_btn_host, margin=0, h_spacing=10, v_spacing=8)
+        self.install_btn = QPushButton("Instalar en el equipo")
+        self.install_btn.setObjectName("PrimaryBtn")
+        self.install_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.install_btn.clicked.connect(self._handle_install_app)
+        inst_btn_flow.addWidget(self.install_btn)
+
+        self.uninstall_btn = QPushButton("Desinstalar del equipo")
+        self.uninstall_btn.setObjectName("DangerBtn")
+        self.uninstall_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.uninstall_btn.clicked.connect(self._handle_uninstall_app)
+        inst_btn_flow.addWidget(self.uninstall_btn)
+        inst_lay.addWidget(inst_btn_host)
+        lay.addWidget(install_card)
+
+        # Card 2: Auto-Start & System Tray
+        startup_card = QFrame()
+        startup_card.setObjectName("Card")
+        st_lay = QVBoxLayout(startup_card)
+        st_lay.setContentsMargins(20, 18, 20, 18)
+        st_lay.setSpacing(14)
+
+        st_title = QLabel("Inicio Automático y Bandeja")
+        st_title.setObjectName("SectionTitle")
+        st_lay.addWidget(st_title)
+
+        autostart_row = QHBoxLayout()
+        autostart_text = QVBoxLayout()
+        autostart_text.setSpacing(2)
+        autostart_lbl = QLabel("Iniciar automáticamente con el sistema")
+        autostart_lbl.setStyleSheet("font-weight: 600;")
+        self.autostart_desc_label = QLabel(
+            "Requiere instalar la aplicación primero. Espera 60 segundos tras iniciar sesión antes de verificar."
+        )
+        self.autostart_desc_label.setObjectName("MutedText")
+        self.autostart_desc_label.setWordWrap(True)
+        autostart_text.addWidget(autostart_lbl)
+        autostart_text.addWidget(self.autostart_desc_label)
+        autostart_row.addLayout(autostart_text, stretch=1)
+
+        self.autostart_switch = ToggleSwitch(self.coordinator.preferences.theme)
+        self.autostart_switch.toggled.connect(self._on_autostart_toggled)
+        autostart_row.addWidget(self.autostart_switch)
+        st_lay.addLayout(autostart_row)
+
+        min_row = QHBoxLayout()
+        min_text = QVBoxLayout()
+        min_text.setSpacing(2)
+        min_lbl = QLabel("Iniciar minimizado en la bandeja al arrancar")
+        min_lbl.setStyleSheet("font-weight: 600;")
+        min_desc = QLabel(
+            "Al encender el equipo se inicia oculto en la bandeja del sistema. "
+            "Al abrirlo desde el menú de aplicaciones se mostrará la ventana normalmente."
+        )
+        min_desc.setObjectName("MutedText")
+        min_desc.setWordWrap(True)
+        min_text.addWidget(min_lbl)
+        min_text.addWidget(min_desc)
+        min_row.addLayout(min_text, stretch=1)
+
+        self.start_minimized_switch = ToggleSwitch(self.coordinator.preferences.theme)
+        self.start_minimized_switch.toggled.connect(self._on_start_minimized_toggled)
+        min_row.addWidget(self.start_minimized_switch)
+        st_lay.addLayout(min_row)
+        lay.addWidget(startup_card)
+
+        # Card 3: GitHub Releases OTA Updates
+        upd_card = QFrame()
+        upd_card.setObjectName("Card")
+        upd_lay = QVBoxLayout(upd_card)
+        upd_lay.setContentsMargins(20, 18, 20, 18)
+        upd_lay.setSpacing(12)
+
+        upd_title = QLabel("Actualizaciones (GitHub Releases)")
+        upd_title.setObjectName("SectionTitle")
+        upd_lay.addWidget(upd_title)
+
+        self.update_status_label = QLabel(f"Versión actual: v{__version__}")
+        self.update_status_label.setObjectName("MutedText")
+        self.update_status_label.setWordWrap(True)
+        upd_lay.addWidget(self.update_status_label)
+
+        auto_upd_row = QHBoxLayout()
+        auto_upd_text = QVBoxLayout()
+        auto_upd_text.setSpacing(2)
+        auto_upd_lbl = QLabel("Buscar actualizaciones al iniciar")
+        auto_upd_lbl.setStyleSheet("font-weight: 600;")
+        auto_upd_desc = QLabel(
+            "Comprueba en segundo plano si existe una nueva versión oficial en GitHub."
+        )
+        auto_upd_desc.setObjectName("MutedText")
+        auto_upd_desc.setWordWrap(True)
+        auto_upd_text.addWidget(auto_upd_lbl)
+        auto_upd_text.addWidget(auto_upd_desc)
+        auto_upd_row.addLayout(auto_upd_text, stretch=1)
+
+        self.auto_check_updates_switch = ToggleSwitch(self.coordinator.preferences.theme)
+        self.auto_check_updates_switch.toggled.connect(self._save_preferences)
+        auto_upd_row.addWidget(self.auto_check_updates_switch)
+        upd_lay.addLayout(auto_upd_row)
+
+        self.ota_progress_bar = QProgressBar()
+        self.ota_progress_bar.setRange(0, 100)
+        self.ota_progress_bar.hide()
+        upd_lay.addWidget(self.ota_progress_bar)
+
+        upd_btn_host = QWidget()
+        upd_btn_flow = FlowLayout(upd_btn_host, margin=0, h_spacing=10, v_spacing=8)
+        self.check_updates_btn = QPushButton("Buscar actualizaciones")
+        self.check_updates_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.check_updates_btn.clicked.connect(lambda: self.coordinator.check_for_updates(manual=True))
+        upd_btn_flow.addWidget(self.check_updates_btn)
+
+        self.apply_ota_btn = QPushButton("Actualizar ahora")
+        self.apply_ota_btn.setObjectName("PrimaryBtn")
+        self.apply_ota_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.apply_ota_btn.clicked.connect(lambda: self.coordinator.start_ota_update())
+        self.apply_ota_btn.hide()
+        upd_btn_flow.addWidget(self.apply_ota_btn)
+        upd_lay.addWidget(upd_btn_host)
+
+        lay.addWidget(upd_card)
+        lay.addStretch()
+        return self._wrap_scroll(page)
+
     def _build_advanced_tab(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -436,6 +606,9 @@ class SettingsView(QWidget):
         self.notify_grades_switch.apply_theme(theme_name)
         self.notify_events_switch.apply_theme(theme_name)
         self.sound_enabled_switch.apply_theme(theme_name)
+        self.autostart_switch.apply_theme(theme_name)
+        self.start_minimized_switch.apply_theme(theme_name)
+        self.auto_check_updates_switch.apply_theme(theme_name)
         self.dev_mode_switch.apply_theme(theme_name)
         if theme_name == "light":
             self.theme_desc_label.setText("Tema actual: Claro")
@@ -461,6 +634,86 @@ class SettingsView(QWidget):
         idx = self.sound_preset_combo.findData(prefs.sound_preset_id)
         self.sound_preset_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.sound_preset_combo.blockSignals(False)
+
+    def _refresh_desktop_integration_ui(self) -> None:
+        status = get_install_status()
+        pkg = status.package_info
+
+        if not pkg.is_portable:
+            self.install_status_label.setText(
+                "Ejecutándose desde código fuente. Empaquete la aplicación o use una versión descargada para instalarla."
+            )
+            self.install_btn.setEnabled(False)
+            self.install_btn.setText("Instalar en el equipo")
+            self.uninstall_btn.setVisible(status.is_installed)
+        elif status.running_from_installed:
+            self.install_status_label.setText(
+                f"Instalada correctamente en el sistema:\n{status.paths.installed_binary}"
+            )
+            self.install_btn.setEnabled(True)
+            self.install_btn.setText("Reparar acceso directo")
+            self.uninstall_btn.setVisible(True)
+        elif status.is_installed and status.needs_install_update:
+            self.install_status_label.setText(
+                f"Hay una copia instalada diferente en:\n{status.paths.installed_binary}\n"
+                "Puede actualizarla usando este archivo sin borrar su descarga original."
+            )
+            self.install_btn.setEnabled(True)
+            self.install_btn.setText("Actualizar copia instalada")
+            self.uninstall_btn.setVisible(True)
+        elif status.is_installed:
+            self.install_status_label.setText(
+                f"Ya existe una instalación idéntica en:\n{status.paths.installed_binary}"
+            )
+            self.install_btn.setEnabled(True)
+            self.install_btn.setText("Reinstalar acceso directo")
+            self.uninstall_btn.setVisible(True)
+        else:
+            self.install_status_label.setText(
+                "Modo portátil: al instalar, se copiará la aplicación al sistema sin eliminar el archivo descargado "
+                "y se agregará el acceso directo al menú de aplicaciones."
+            )
+            self.install_btn.setEnabled(True)
+            self.install_btn.setText("Instalar en el equipo")
+            self.uninstall_btn.setVisible(False)
+
+        self.autostart_switch.blockSignals(True)
+        self.autostart_switch.setEnabled(status.is_installed)
+        self.autostart_switch.setChecked(status.autostart_enabled)
+        self.autostart_switch.blockSignals(False)
+
+        self.start_minimized_switch.blockSignals(True)
+        self.start_minimized_switch.setEnabled(status.is_installed)
+        self.start_minimized_switch.setChecked(self.coordinator.preferences.start_minimized_to_tray)
+        self.start_minimized_switch.blockSignals(False)
+
+        if status.is_installed:
+            self.autostart_desc_label.setText(
+                "Inicia Verificador de Notas al encender el equipo y espera 60s antes de la primera verificación "
+                "(o de inmediato si abres la ventana)."
+            )
+        else:
+            self.autostart_desc_label.setText(
+                "Instala la aplicación en el equipo primero para habilitar el inicio automático."
+            )
+
+        latest = self.coordinator.latest_update_result
+        if latest and latest.success and latest.update_available:
+            self.update_status_label.setText(
+                f"Versión actual: v{__version__}  ·  Nueva versión disponible: v{latest.latest_version}"
+            )
+            self.apply_ota_btn.setText(
+                f"Actualizar ahora (v{latest.latest_version})"
+                if latest.can_apply_ota
+                else f"Abrir descarga (v{latest.latest_version})"
+            )
+            self.apply_ota_btn.show()
+        elif latest and latest.success:
+            self.update_status_label.setText(f"Versión actual: v{__version__}  ·  Al día")
+            self.apply_ota_btn.hide()
+        else:
+            self.update_status_label.setText(f"Versión actual: v{__version__}")
+            self.apply_ota_btn.hide()
 
     def refresh(self) -> None:
         self._loading = True
@@ -495,8 +748,10 @@ class SettingsView(QWidget):
             self.volume_slider.setValue(prefs.sound_volume)
             self.volume_label.setText(f"{prefs.sound_volume}%")
             self._sync_sound_combo(prefs)
+            self.auto_check_updates_switch.setChecked(prefs.auto_check_updates)
             self.dev_mode_switch.setChecked(prefs.developer_mode)
             self.apply_theme(prefs.theme)
+            self._refresh_desktop_integration_ui()
         finally:
             self._loading = False
 
@@ -577,6 +832,95 @@ class SettingsView(QWidget):
         except OSError as exc:
             self.coordinator.toast_requested.emit("error", f"No se pudo guardar el CSV: {exc}")
 
+    def _handle_install_app(self) -> None:
+        import sys
+
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
+        try:
+            status = install_desktop_app(root)
+            self._refresh_desktop_integration_ui()
+            self.coordinator.toast_requested.emit(
+                "success",
+                f"Aplicación instalada en {status.paths.installed_binary}. Acceso directo creado en el menú.",
+            )
+        except Exception as exc:
+            self.coordinator.toast_requested.emit("error", f"No se pudo completar la instalación: {exc}")
+
+    def _handle_uninstall_app(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "Confirmar desinstalación",
+            "¿Desea quitar el acceso directo, el inicio automático y la copia instalada del sistema? "
+            "Sus credenciales y base de datos local se conservarán.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            uninstall_desktop_app()
+            current = AppPreferences.from_dict(self.coordinator.preferences.to_dict())
+            current.auto_start_enabled = False
+            self.coordinator.update_preferences(current)
+            self._refresh_desktop_integration_ui()
+            self.coordinator.toast_requested.emit("info", "Aplicación desinstalada del equipo.")
+        except Exception as exc:
+            self.coordinator.toast_requested.emit("error", f"No se pudo desinstalar: {exc}")
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        try:
+            set_autostart(checked, minimized=self.start_minimized_switch.isChecked())
+            self._save_preferences()
+            msg = "Inicio automático activado." if checked else "Inicio automático desactivado."
+            self.coordinator.toast_requested.emit("success", msg)
+        except Exception as exc:
+            self.coordinator.toast_requested.emit("error", str(exc))
+            self._refresh_desktop_integration_ui()
+
+    def _on_start_minimized_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        self._save_preferences()
+        if self.autostart_switch.isChecked():
+            try:
+                set_autostart(True, minimized=checked)
+            except Exception as exc:
+                self.coordinator.toast_requested.emit("error", str(exc))
+
+    def _on_update_check_started(self, manual: bool) -> None:
+        if manual:
+            self.check_updates_btn.setEnabled(False)
+            self.check_updates_btn.setText("Buscando...")
+
+    def _on_update_check_finished(self, result: UpdateCheckResult, _manual: bool) -> None:
+        self.check_updates_btn.setEnabled(True)
+        self.check_updates_btn.setText("Buscar actualizaciones")
+        self._refresh_desktop_integration_ui()
+        if not result.success and _manual:
+            self.update_status_label.setText(f"Versión actual: v{__version__}  ·  {result.error_message}")
+
+    def _on_ota_progress(self, downloaded: int, total: int) -> None:
+        self.apply_ota_btn.setEnabled(False)
+        self.apply_ota_btn.setText("Descargando...")
+        self.ota_progress_bar.show()
+        if total > 0:
+            pct = max(0, min(100, int(downloaded * 100 / total)))
+            self.ota_progress_bar.setRange(0, 100)
+            self.ota_progress_bar.setValue(pct)
+        else:
+            self.ota_progress_bar.setRange(0, 0)
+
+    def _on_ota_finished(self, success: bool, _message: str) -> None:
+        self.apply_ota_btn.setEnabled(True)
+        if not success:
+            self.ota_progress_bar.hide()
+            self._refresh_desktop_integration_ui()
+        else:
+            self.ota_progress_bar.setRange(0, 100)
+            self.ota_progress_bar.setValue(100)
+
     def _save_preferences(self) -> None:
         if self._loading:
             return
@@ -597,5 +941,9 @@ class SettingsView(QWidget):
             use_mock_transport=current.use_mock_transport,
             active_username=current.active_username,
             dashboard_view_mode=current.dashboard_view_mode,
+            auto_start_enabled=self.autostart_switch.isChecked(),
+            start_minimized_to_tray=self.start_minimized_switch.isChecked(),
+            auto_check_updates=self.auto_check_updates_switch.isChecked(),
+            last_update_check_ts=current.last_update_check_ts,
         )
         self.coordinator.update_preferences(updated)

@@ -38,6 +38,10 @@ class MoodleNetworkError(MoodleError):
     """Raised when the UNETI server cannot be reached."""
 
 
+class SyncCancelledError(Exception):
+    """Raised when the user cancels an in-progress verification."""
+
+
 class RateLimiter:
     """Thread-safe sliding-window rate limiter for Moodle API calls."""
 
@@ -46,10 +50,12 @@ class RateLimiter:
         self.call_times: List[float] = []
         self._lock = threading.Lock()
 
-    def wait_if_needed(self) -> float:
-        """Sleep only if 60s rate window is saturated; return waited seconds."""
+    def wait_if_needed(self, cancel_event: Optional[threading.Event] = None) -> float:
+        """Sleep only if 60s rate window is saturated; wake promptly if cancelled."""
         waited = 0.0
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise SyncCancelledError("Sincronización detenida por el usuario.")
             with self._lock:
                 now = time.monotonic()
                 self.call_times = [t for t in self.call_times if now - t < 60.0]
@@ -58,7 +64,11 @@ class RateLimiter:
                     return waited
                 oldest = min(self.call_times)
                 sleep_for = max(0.01, (oldest + 60.0) - now)
-            time.sleep(sleep_for)
+            if cancel_event is not None:
+                if cancel_event.wait(timeout=sleep_for):
+                    raise SyncCancelledError("Sincronización detenida por el usuario.")
+            else:
+                time.sleep(sleep_for)
             waited += sleep_for
 
 
@@ -70,12 +80,27 @@ class MoodleTransport(ABC):
     def __init__(self):
         self._captured_dumps: List[RawApiDump] = []
         self._dump_lock = threading.Lock()
+        self._cancel_event: Optional[threading.Event] = None
+
+    def set_cancel_event(self, cancel_event: Optional[threading.Event]) -> None:
+        self._cancel_event = cancel_event
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event is not None and self._cancel_event.is_set()
+
+    def check_cancelled(self) -> None:
+        if self.is_cancelled():
+            raise SyncCancelledError("Sincronización detenida por el usuario.")
 
     def pop_captured_dumps(self) -> List[RawApiDump]:
         with self._dump_lock:
             dumps = list(self._captured_dumps)
             self._captured_dumps.clear()
         return dumps
+
+    def clear_captured_dumps(self) -> None:
+        with self._dump_lock:
+            self._captured_dumps.clear()
 
     def _record_dump(
         self,
@@ -257,10 +282,12 @@ class LiveMoodleClient(MoodleTransport):
 
     def check_connectivity(self) -> bool:
         for target in (self.base_url, "https://www.google.com"):
+            self.check_cancelled()
             try:
                 if self._get_status(target, timeout=5) < 500:
                     return True
             except Exception:
+                self.check_cancelled()
                 continue
         return False
 
@@ -289,13 +316,20 @@ class LiveMoodleClient(MoodleTransport):
         raise MoodleAuthError(str(err_msg))
 
     def _call_ws(self, token: str, wsfunction: str, params: Optional[Dict[str, Any]] = None) -> Any:
+        self.check_cancelled()
         if not token:
             raise MoodleAuthError("No hay token de sesión configurado.")
 
-        self.rate_limiter.wait_if_needed()
+        self.rate_limiter.wait_if_needed(cancel_event=self._cancel_event)
         if self.jitter_range[1] > 0:
-            time.sleep(random.uniform(*self.jitter_range))
+            jitter = random.uniform(*self.jitter_range)
+            if self._cancel_event is not None:
+                if self._cancel_event.wait(timeout=jitter):
+                    raise SyncCancelledError("Sincronización detenida por el usuario.")
+            else:
+                time.sleep(jitter)
 
+        self.check_cancelled()
         data: Dict[str, Any] = {
             "wstoken": token,
             "wsfunction": wsfunction,
@@ -314,10 +348,12 @@ class LiveMoodleClient(MoodleTransport):
             result = self._post_form(self.api_url, data, timeout=self.timeout)
             latency_ms = (time.perf_counter() - start) * 1000
         except Exception as exc:
+            self.check_cancelled()
             latency_ms = (time.perf_counter() - start) * 1000
             self._record_dump(wsfunction, "NETWORK_ERROR", latency_ms, {"error": str(exc)}, True, True)
             raise MoodleNetworkError(f"Error de red en {wsfunction}: {exc}") from exc
 
+        self.check_cancelled()
         if isinstance(result, dict) and "exception" in result:
             error_code = str(result.get("errorcode", ""))
             error_msg = str(result.get("message", "Error desconocido de Moodle"))
@@ -828,6 +864,7 @@ class MockMoodleClient(MoodleTransport):
         return "Simulación: calificación actualizada en Redes, entrega marcada en Algoritmos y nueva práctica."
 
     def _guard_state(self, wsfunction: str, token: str) -> None:
+        self.check_cancelled()
         if self.simulate_outage:
             err = {"error": "Simulated server outage"}
             self._record_dump(wsfunction, "MOCK_OUTAGE", 12.0, err, True, True)
@@ -838,6 +875,7 @@ class MockMoodleClient(MoodleTransport):
             raise MoodleAuthError("Token inválido o expirado (simulación).")
 
     def check_connectivity(self) -> bool:
+        self.check_cancelled()
         return not self.simulate_outage
 
     def login(self, username: str, password: str) -> str:

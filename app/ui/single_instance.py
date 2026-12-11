@@ -17,29 +17,41 @@ def build_ipc_server_name(data_dir: Path) -> str:
 
 
 class SingleInstanceGuard(QObject):
-    """Prevents duplicate desktop instances and forwards activation requests."""
+    """Prevents duplicate desktop instances and forwards activation/shutdown requests."""
 
     activate_requested = Signal()
+    shutdown_requested = Signal()
 
     def __init__(self, data_dir: Path, parent: Optional[QObject] = None):
         super().__init__(parent)
         self.server_name = build_ipc_server_name(data_dir)
         self._server: Optional[QLocalServer] = None
 
-    def try_notify_running(self, timeout_ms: int = 750) -> bool:
-        """Probe an existing instance; if found, ask it to focus & show a toast."""
+    def _send_command(self, command: bytes, timeout_ms: int = 750) -> bool:
         socket = QLocalSocket(self)
         socket.connectToServer(self.server_name)
         if not socket.waitForConnected(timeout_ms):
             socket.abort()
             return False
 
-        socket.write(b"ACTIVATE\n")
+        socket.write(command + b"\n")
         socket.flush()
         socket.waitForBytesWritten(500)
-        socket.waitForReadyRead(300)
+        socket.waitForReadyRead(400)
         socket.disconnectFromServer()
         return True
+
+    def try_probe_running(self, timeout_ms: int = 500) -> bool:
+        """Check whether an instance is already running without bringing it to focus."""
+        return self._send_command(b"PING", timeout_ms=timeout_ms)
+
+    def try_notify_running(self, timeout_ms: int = 750) -> bool:
+        """Probe an existing instance; if found, ask it to focus & show a toast."""
+        return self._send_command(b"ACTIVATE", timeout_ms=timeout_ms)
+
+    def try_request_shutdown(self, timeout_ms: int = 1000) -> bool:
+        """Ask an existing instance to exit gracefully so an update/install can overwrite it."""
+        return self._send_command(b"SHUTDOWN", timeout_ms=timeout_ms)
 
     def start_server(self) -> bool:
         """Bind the local IPC server, recovering cleanly from stale sockets."""
@@ -63,13 +75,17 @@ class SingleInstanceGuard(QObject):
             if client is None:
                 continue
             client.waitForReadyRead(250)
-            payload = bytes(client.readAll()).decode("utf-8", errors="ignore").strip()
-            client.write(b"OK\n")
+            payload = bytes(client.readAll()).decode("utf-8", errors="ignore").strip().upper()
+            client.write(b"PONG\n" if payload.startswith("PING") else b"OK\n")
             client.flush()
             client.waitForBytesWritten(250)
             client.disconnectFromServer()
             client.deleteLater()
-            if not payload or payload.startswith("ACTIVATE"):
+            if payload.startswith("PING"):
+                continue
+            if payload.startswith("SHUTDOWN"):
+                self.shutdown_requested.emit()
+            elif not payload or payload.startswith("ACTIVATE"):
                 self.activate_requested.emit()
 
     def close(self) -> None:

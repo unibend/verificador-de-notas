@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
+import http.server
+import json
 import os
+import shutil
+import socketserver
 import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 from app.core.auth import AuthManager
-from app.core.desktop_integration import ensure_linux_desktop_entry
+from app.core.desktop_integration import (
+    RunningPackageInfo,
+    ensure_linux_desktop_entry,
+    get_install_paths,
+    get_install_status,
+    install_desktop_app,
+    set_autostart,
+    uninstall_desktop_app,
+)
 from app.core.leader import LeaderCoordinator
-from app.core.logger import SecureFormatter
+from app.core.logger import SecureFormatter, setup_logging
 from app.core.models import (
     AppPreferences,
     build_course_summaries,
@@ -32,6 +47,15 @@ from app.core.sound_engine import (
 )
 from app.core.storage import StorageRepository
 from app.core.sync_service import SyncService, extract_course_channel_info
+from app.core.updater import (
+    UpdateCancelledError,
+    check_latest_release,
+    download_and_verify_update,
+    is_newer_version,
+    parse_version,
+    select_release_asset,
+    verify_binary_payload,
+)
 
 
 class TestCredentialAndLoggingSecurity(unittest.TestCase):
@@ -678,6 +702,353 @@ class TestSyncServiceWithMockMoodle(unittest.TestCase):
         self.assertEqual(by_uid["glossary:412"].status, "submitted")
         self.assertEqual(by_uid["forum:4860"].title, 'Foro “Los Modelos Estratégicos"')
         self.assertEqual(by_uid["calendar:99999"].course_name, "General UNETI")
+
+
+class TestDesktopIntegrationAndPreferences(unittest.TestCase):
+    def test_new_preferences_roundtrip(self):
+        repo = StorageRepository(db_path=":memory:")
+        prefs = AppPreferences(
+            auto_start_enabled=True,
+            start_minimized_to_tray=False,
+            auto_check_updates=False,
+            last_update_check_ts=1_765_000_123,
+        )
+        repo.save_preferences(prefs)
+        loaded = repo.load_preferences()
+        self.assertTrue(loaded.auto_start_enabled)
+        self.assertFalse(loaded.start_minimized_to_tray)
+        self.assertFalse(loaded.auto_check_updates)
+        self.assertEqual(loaded.last_update_check_ts, 1_765_000_123)
+
+    def test_linux_install_autostart_update_and_uninstall_preserve_download_and_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            xdg_data = home / ".local" / "share"
+            xdg_config = home / ".config"
+            app_root = root / "bundle"
+            app_root.mkdir(parents=True)
+            (app_root / "icon.png").write_bytes(b"PNGDATA")
+
+            downloads = root / "Downloads"
+            downloads.mkdir()
+            src_appimage = downloads / "VerificadorNotas-4.1.0.AppImage"
+            src_appimage.write_bytes(b"\x7fELFappimage-v1")
+
+            pkg = RunningPackageInfo(
+                package_kind="appimage",
+                is_portable=True,
+                source_path=src_appimage,
+                system="Linux",
+            )
+            paths = get_install_paths(
+                system="Linux",
+                home=home,
+                xdg_data_home=xdg_data,
+                xdg_config_home=xdg_config,
+                package_kind="appimage",
+            )
+
+            # Cannot enable autostart before installing
+            with self.assertRaises(RuntimeError):
+                set_autostart(True, minimized=True, package_info=pkg, paths=paths)
+
+            status = install_desktop_app(app_root, package_info=pkg, paths=paths)
+            self.assertTrue(status.is_installed)
+            self.assertTrue(src_appimage.exists())
+            self.assertTrue(paths.installed_binary.exists())
+            self.assertTrue(paths.installed_binary.name.endswith(".AppImage"))
+            self.assertEqual(paths.installed_binary.read_bytes(), b"\x7fELFappimage-v1")
+            desktop_text = paths.shortcut_path.read_text(encoding="utf-8")
+            self.assertIn(str(paths.installed_binary), desktop_text)
+            self.assertNotIn("--minimized", desktop_text)
+
+            # Enable autostart minimized -> adds --minimized flag
+            st_auto = set_autostart(True, minimized=True, package_info=pkg, paths=paths)
+            self.assertTrue(st_auto.autostart_enabled)
+            self.assertTrue(st_auto.autostart_minimized)
+            auto_text = paths.autostart_path.read_text(encoding="utf-8")
+            self.assertIn("--minimized", auto_text)
+
+            # Update autostart to non-minimized
+            st_auto_norm = set_autostart(True, minimized=False, package_info=pkg, paths=paths)
+            self.assertFalse(st_auto_norm.autostart_minimized)
+            self.assertNotIn("--minimized", paths.autostart_path.read_text(encoding="utf-8"))
+
+            # Running a newer portable binary detects needs_install_update=True
+            newer_appimage = downloads / "VerificadorNotas-4.2.0.AppImage"
+            newer_appimage.write_bytes(b"\x7fELFappimage-v2-newer")
+            pkg_v2 = RunningPackageInfo(
+                package_kind="appimage",
+                is_portable=True,
+                source_path=newer_appimage,
+                system="Linux",
+            )
+            st_diff = get_install_status(package_info=pkg_v2, paths=paths)
+            self.assertTrue(st_diff.needs_install_update)
+
+            # Simulated DB file in app data should remain untouched by uninstall
+            db_marker = root / "verificador.db"
+            db_marker.write_text("user-data", encoding="utf-8")
+
+            st_uninstalled = uninstall_desktop_app(package_info=pkg, paths=paths)
+            self.assertFalse(st_uninstalled.is_installed)
+            self.assertFalse(st_uninstalled.autostart_enabled)
+            self.assertFalse(paths.installed_binary.exists())
+            self.assertFalse(paths.shortcut_path.exists())
+            self.assertFalse(paths.autostart_path.exists())
+            self.assertTrue(src_appimage.exists())
+            self.assertTrue(db_marker.exists())
+
+    def test_windows_install_paths_and_autostart_shortcuts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lad = root / "LocalAppData"
+            ad = root / "RoamingAppData"
+            app_root = root / "bundle"
+            app_root.mkdir()
+            (app_root / "icon.ico").write_bytes(b"ICODATA")
+            exe_src = root / "Downloads" / "VerificadorNotas-Windows.exe"
+            exe_src.parent.mkdir()
+            exe_src.write_bytes(b"MZ" + b"0" * 128)
+
+            pkg = RunningPackageInfo(
+                package_kind="exe",
+                is_portable=True,
+                source_path=exe_src,
+                system="Windows",
+            )
+            paths = get_install_paths(
+                system="Windows",
+                local_app_data=lad,
+                app_data=ad,
+                package_kind="exe",
+            )
+            calls = []
+
+            def _fake_lnk(lnk_path, target_path, arguments="", description="", icon_path=None):
+                lnk_path.parent.mkdir(parents=True, exist_ok=True)
+                lnk_path.write_text(f"{target_path}|{arguments}", encoding="utf-8")
+                calls.append((lnk_path, target_path, arguments))
+
+            with mock.patch("app.core.desktop_integration._create_windows_shortcut", side_effect=_fake_lnk):
+                st = install_desktop_app(app_root, package_info=pkg, paths=paths)
+                self.assertTrue(st.is_installed)
+                self.assertTrue(paths.installed_binary.exists())
+                self.assertTrue(exe_src.exists())
+
+                set_autostart(True, minimized=True, package_info=pkg, paths=paths)
+                self.assertTrue(paths.autostart_path.exists())
+                self.assertIn("--minimized", paths.autostart_path.read_text(encoding="utf-8"))
+
+                uninstall_desktop_app(package_info=pkg, paths=paths)
+                self.assertFalse(paths.installed_binary.exists())
+                self.assertFalse(paths.autostart_path.exists())
+
+
+class TestGitHubUpdater(unittest.TestCase):
+    def test_version_parsing_and_comparison(self):
+        self.assertEqual(parse_version("v4.2.1"), (4, 2, 1))
+        self.assertEqual(parse_version("4.10.0-beta1"), (4, 10, 0))
+        self.assertTrue(is_newer_version("v4.2.0", "4.1.0"))
+        self.assertFalse(is_newer_version("v4.1.0", "4.1.0"))
+        self.assertFalse(is_newer_version("v4.0.9", "4.1.0"))
+
+    def test_select_release_asset_by_flavor(self):
+        assets = [
+            {"name": "VerificadorNotas-Windows-x86_64.exe", "browser_download_url": "https://ex/win.exe", "size": 100},
+            {"name": "VerificadorNotas-Linux-x86_64.AppImage", "browser_download_url": "https://ex/app.AppImage", "size": 100},
+            {"name": "VerificadorNotas-Linux-x86_64", "browser_download_url": "https://ex/linux_bin", "size": 100},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://ex/SHA256SUMS.txt", "size": 20},
+        ]
+        win_asset, win_sum = select_release_asset(assets, "exe", system="Windows")
+        self.assertEqual(win_asset.name, "VerificadorNotas-Windows-x86_64.exe")
+        self.assertEqual(win_sum.name, "SHA256SUMS.txt")
+
+        appimg, _ = select_release_asset(assets, "appimage", system="Linux")
+        self.assertEqual(appimg.name, "VerificadorNotas-Linux-x86_64.AppImage")
+
+        elf, _ = select_release_asset(assets, "linux_bin", system="Linux")
+        self.assertEqual(elf.name, "VerificadorNotas-Linux-x86_64")
+
+    def test_verify_binary_payload_magic_and_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe_path = Path(tmp) / "ok.exe"
+            payload = b"MZ" + b"A" * 2048
+            exe_path.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+
+            verify_binary_payload(exe_path, "exe", expected_sha256=digest, min_bytes=1024)
+
+            with self.assertRaises(ValueError):
+                verify_binary_payload(exe_path, "linux_bin", expected_sha256=digest, min_bytes=1024)
+            with self.assertRaises(ValueError):
+                verify_binary_payload(exe_path, "exe", expected_sha256="0" * 64, min_bytes=1024)
+
+    def test_check_and_download_from_local_release_server(self):
+        binary_bytes = b"\x7fELF" + b"Z" * 4096
+        digest = hashlib.sha256(binary_bytes).hexdigest()
+        sums_bytes = f"{digest}  VerificadorNotas-Linux\n".encode("utf-8")
+
+        class _ReuseTCPServer(socketserver.TCPServer):
+            allow_reuse_address = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp) / "updates"
+
+            class _Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, format, *args):
+                    return
+
+                def do_GET(self):
+                    if self.path == "/releases/latest":
+                        body = json.dumps(
+                            {
+                                "tag_name": "v9.9.9",
+                                "html_url": "https://example.invalid/releases/v9.9.9",
+                                "body": "Release test",
+                                "assets": [
+                                    {
+                                        "name": "VerificadorNotas-Linux",
+                                        "browser_download_url": f"http://127.0.0.1:{port}/bin",
+                                        "size": len(binary_bytes),
+                                    },
+                                    {
+                                        "name": "SHA256SUMS.txt",
+                                        "browser_download_url": f"http://127.0.0.1:{port}/sums",
+                                        "size": len(sums_bytes),
+                                    },
+                                ],
+                            }
+                        ).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif self.path == "/bin":
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(binary_bytes)))
+                        self.end_headers()
+                        self.wfile.write(binary_bytes)
+                    elif self.path == "/sums":
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(sums_bytes)))
+                        self.end_headers()
+                        self.wfile.write(sums_bytes)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            server = _ReuseTCPServer(("127.0.0.1", 0), _Handler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                fake_status = get_install_status(
+                    package_info=RunningPackageInfo(
+                        package_kind="linux_bin",
+                        is_portable=True,
+                        source_path=Path(tmp) / "current",
+                        system="Linux",
+                    )
+                )
+                with mock.patch("app.core.updater.get_install_status", return_value=fake_status):
+                    res = check_latest_release(
+                        current_version="4.1.0",
+                        api_url=f"http://127.0.0.1:{port}/releases/latest",
+                    )
+                    self.assertTrue(res.success)
+                    self.assertTrue(res.update_available)
+                    self.assertTrue(res.can_apply_ota)
+                    self.assertEqual(res.latest_version, "9.9.9")
+
+                    staged = download_and_verify_update(res, staging_dir=staging, min_bytes=1024)
+                    self.assertTrue(staged.exists())
+                    self.assertEqual(staged.read_bytes(), binary_bytes)
+
+                    cancel_ev = threading.Event()
+                    cancel_ev.set()
+                    with self.assertRaises(UpdateCancelledError):
+                        download_and_verify_update(res, staging_dir=staging, cancel_event=cancel_ev, min_bytes=1024)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class TestCancellableSync(unittest.TestCase):
+    def test_cancelled_sync_writes_no_academic_data_or_dumps_but_logs_interruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = os.environ.get("VERIFICADOR_DATA_DIR")
+            os.environ["VERIFICADOR_DATA_DIR"] = tmp
+            try:
+                repo = StorageRepository(db_path=str(Path(tmp) / "test.db"))
+                setup_logging(repository=repo)
+                client = MockMoodleClient(base_now=1_700_000_000)
+                token = client.login("estudiante.uneti", "ClaveSegura2026")
+                service = SyncService(repo, client)
+
+                cancel_event = threading.Event()
+                orig_get_courses = client.get_enrolled_courses
+
+                def _cancel_midway(*args, **kwargs):
+                    cancel_event.set()
+                    return orig_get_courses(*args, **kwargs)
+
+                client.get_enrolled_courses = _cancel_midway  # type: ignore[method-assign]
+                result = service.run_sync(token, cancel_event=cancel_event)
+
+                self.assertFalse(result.success)
+                self.assertTrue(result.cancelled)
+                self.assertFalse(repo.has_snapshot())
+                self.assertEqual(repo.load_courses(), [])
+                self.assertEqual(repo.load_grades(), [])
+                self.assertEqual(repo.load_events(), [])
+                self.assertEqual(repo.load_changes(), [])
+                self.assertEqual(repo.load_raw_dumps(), [])
+
+                logs = repo.load_logs(limit=50)
+                self.assertTrue(
+                    any("detenida por el usuario" in (entry.get("message") or "").lower() for entry in logs),
+                    f"Expected cancellation log entry, got: {logs}",
+                )
+            finally:
+                setup_logging(repository=None, enable_file=False)
+                if old_dir is None:
+                    os.environ.pop("VERIFICADOR_DATA_DIR", None)
+                else:
+                    os.environ["VERIFICADOR_DATA_DIR"] = old_dir
+
+    def test_cancelled_resync_preserves_existing_snapshot_untouched(self):
+        repo = StorageRepository(db_path=":memory:")
+        client = MockMoodleClient(base_now=1_700_000_000)
+        token = client.login("estudiante.uneti", "ClaveSegura2026")
+        service = SyncService(repo, client)
+
+        first = service.run_sync(token, now_ts=1_700_000_000)
+        self.assertTrue(first.success)
+        repo.clear_raw_dumps()
+
+        prev_courses = repo.load_courses()
+        prev_grades = repo.load_grades()
+        prev_events = repo.load_events()
+
+        cancel_event = threading.Event()
+        orig_get_assignments = client.get_assignments
+
+        def _cancel_during_assignments(*args, **kwargs):
+            cancel_event.set()
+            return orig_get_assignments(*args, **kwargs)
+
+        client.get_assignments = _cancel_during_assignments  # type: ignore[method-assign]
+        aborted = service.run_sync(token, now_ts=1_700_003_600, cancel_event=cancel_event)
+
+        self.assertFalse(aborted.success)
+        self.assertTrue(aborted.cancelled)
+        self.assertEqual(repo.load_raw_dumps(), [])
+        self.assertEqual([c.course_id for c in repo.load_courses()], [c.course_id for c in prev_courses])
+        self.assertEqual(len(repo.load_grades()), len(prev_grades))
+        self.assertEqual([e.event_uid for e in repo.load_events()], [e.event_uid for e in prev_events])
 
 
 if __name__ == "__main__":
